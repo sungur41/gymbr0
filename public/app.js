@@ -2978,8 +2978,11 @@ function renderWorkout() {
       <div class="desk-wk-controls">
         ${resumeBar}
         ${sorenessCardHTML()}
-        <div class="day-grid ${gridCols}">${dayTiles}</div>
-        <div class="action-stack"><button type="button" class="btn big lime" id="start">${mainBtnLabel}</button>${walkBtn}</div>
+        <div class="start-panel">
+          <div class="day-grid ${gridCols}">${dayTiles}</div>
+          <button type="button" class="btn big lime" id="start">${mainBtnLabel}</button>
+        </div>
+        <div class="action-stack">${walkBtn}</div>
       </div>
       <div class="desk-wk-list">
         <div class="sec-head"><h2>${esc(selected.name)}${selected.focus ? ' · ' + esc(selected.focus) : ''}</h2><span>${totalSetsSel} ${tr('setsWord')}</span></div>
