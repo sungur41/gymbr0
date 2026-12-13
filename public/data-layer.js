@@ -1,0 +1,1247 @@
+'use strict';
+
+window.DataLayer = (function () {
+  function getBridge() {
+    if (!window.SupabaseBridge) {
+      throw new Error('SupabaseBridge is not initialized');
+    }
+    return window.SupabaseBridge;
+  }
+
+  function getClient() {
+    const client = getBridge().getClient();
+    if (!client) {
+      throw new Error('Supabase client is not available');
+    }
+    return client;
+  }
+
+  function apiUrl(path) {
+    return typeof window.getApiUrl === 'function' ? window.getApiUrl(path) : path;
+  }
+
+  async function getAccessToken() {
+    const token = await getBridge().getAccessToken();
+    if (!token) {
+      const err = new Error('Authentication required');
+      err.status = 401;
+      err.code = 'AUTH';
+      throw err;
+    }
+    return token;
+  }
+
+  function parseNumber(val) {
+    if (val === null || val === undefined || val === '') return null;
+    const n = parseFloat(String(val).replace(',', '.'));
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function normalizeDate(val) {
+    if (typeof val === 'string') {
+      const trimmed = val.trim().slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+    }
+    return new Date().toISOString().slice(0, 10);
+  }
+
+  const VALID_WALK_FEELINGS = new Set(['energized', 'normal', 'tired']);
+
+  function normalizeWalkEntry(item) {
+    if (!item) return null;
+    let rawDate = '';
+    let rawDist = null;
+    let rawFeel = null;
+
+    if (typeof item === 'string') {
+      rawDate = item.trim().slice(0, 10);
+    } else if (typeof item === 'object') {
+      const dCandidate = item.date || item.walk_date || item.walkDate || '';
+      rawDate = typeof dCandidate === 'string' ? dCandidate.trim().slice(0, 10) : '';
+      rawDist = item.distance_km !== undefined ? item.distance_km : item.distanceKm;
+      rawFeel = item.feeling;
+    }
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) return null;
+
+    const distNum = parseNumber(rawDist);
+    const distance_km =
+      distNum !== null && Number.isFinite(distNum) && distNum >= 0 && distNum <= 999.99
+        ? Math.round(distNum * 100) / 100
+        : null;
+
+    const feelStr = typeof rawFeel === 'string' ? rawFeel.trim().toLowerCase() : '';
+    const feeling = VALID_WALK_FEELINGS.has(feelStr) ? feelStr : null;
+
+    return { date: rawDate, distance_km, feeling };
+  }
+
+  function chunkArray(arr, size) {
+    const out = [];
+    for (let i = 0; i < arr.length; i += size) {
+      out.push(arr.slice(i, i + size));
+    }
+    return out;
+  }
+
+  async function fetchSetsForSessions(client, sessionIds) {
+    if (!sessionIds.length) return [];
+    const chunks = chunkArray(sessionIds, 50);
+    const allSets = [];
+    const pageSize = 1000;
+
+    for (let c = 0; c < chunks.length; c++) {
+      let from = 0;
+      while (true) {
+        const { data, error } = await client
+          .from('workout_sets')
+          .select('session_id, exercise_id, exercise_name, set_index, weight_kg, reps')
+          .in('session_id', chunks[c])
+          .order('session_id', { ascending: true })
+          .order('exercise_id', { ascending: true })
+          .order('set_index', { ascending: true })
+          .range(from, from + pageSize - 1);
+
+        if (error) throw error;
+        const rows = data || [];
+        for (let i = 0; i < rows.length; i++) allSets.push(rows[i]);
+        if (rows.length < pageSize) break;
+        from += pageSize;
+      }
+    }
+    return allSets;
+  }
+
+  async function loadAllUserData(userId) {
+    const client = getClient();
+
+    const [profRes, progRes, sessRes, walkRes, aiRes] = await Promise.all([
+      client
+        .from('profiles')
+        .select('id, email, display_name, goal_text, height_cm, weight_kg, share_history_with_group')
+        .eq('id', userId)
+        .maybeSingle(),
+      client
+        .from('programs')
+        .select('id, client_id, name, description, program_json, is_active, created_at, updated_at')
+        .eq('user_id', userId)
+        .order('is_active', { ascending: false })
+        .order('updated_at', { ascending: false }),
+      client
+        .from('workout_sessions')
+        .select(
+          'id, client_id, program_id, program_client_id, workout_date, day_id, day_name, duration_min, fatigue, notes, total_sets, total_volume_kg, sore_muscles, soreness_logged_at, created_at'
+        )
+        .eq('user_id', userId)
+        .order('workout_date', { ascending: false })
+        .order('created_at', { ascending: false })
+        .limit(500),
+      client
+        .from('walks')
+        .select('walk_date, distance_km, feeling')
+        .eq('user_id', userId)
+        .order('walk_date', { ascending: false })
+        .limit(400),
+      client
+        .from('ai_analyses')
+        .select('analysis_text, session_count, updated_at')
+        .eq('user_id', userId)
+        .maybeSingle(),
+    ]);
+
+    if (profRes.error) throw profRes.error;
+    if (progRes.error) throw progRes.error;
+    if (sessRes.error) throw sessRes.error;
+    if (walkRes.error) throw walkRes.error;
+    if (aiRes.error) throw aiRes.error;
+
+    const sessionRows = sessRes.data || [];
+    const sessionIds = sessionRows.map((r) => r.id);
+    const setRows = await fetchSetsForSessions(client, sessionIds);
+
+    const setsBySession = Object.create(null);
+    for (let i = 0; i < setRows.length; i++) {
+      const row = setRows[i];
+      const sid = row.session_id;
+      if (!setsBySession[sid]) setsBySession[sid] = {};
+      if (!setsBySession[sid][row.exercise_id]) setsBySession[sid][row.exercise_id] = [];
+      setsBySession[sid][row.exercise_id].push({
+        w: row.weight_kg == null ? '' : String(Number(row.weight_kg)),
+        r: String(row.reps),
+      });
+    }
+
+    const profile = {
+      displayName: (profRes.data && profRes.data.display_name) || '',
+      goalText: (profRes.data && profRes.data.goal_text) || '',
+      heightCm: profRes.data?.height_cm ?? null,
+      weightKg: profRes.data?.weight_kg != null ? Number(profRes.data.weight_kg) : null,
+      shareHistoryWithGroup: !!(profRes.data && profRes.data.share_history_with_group),
+    };
+
+    const programs = (progRes.data || []).map((r) => ({
+      id: r.client_id,
+      dbId: r.id,
+      name: r.name,
+      description: r.description || '',
+      program: r.program_json,
+      isActive: !!r.is_active,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
+
+    const sessions = sessionRows.map((r) => ({
+      id: r.client_id,
+      dbId: r.id,
+      date: r.workout_date,
+      dayId: r.day_id,
+      dayName: r.day_name || '',
+      dur: r.duration_min ?? undefined,
+      fatigue: r.fatigue ?? undefined,
+      notes: r.notes ?? undefined,
+      programId: r.program_client_id ?? undefined,
+      createdAt: r.created_at || undefined,
+      soreMuscles: Array.isArray(r.sore_muscles) ? r.sore_muscles : [],
+      sorenessLoggedAt: r.soreness_logged_at || null,
+      sets: setsBySession[r.id] || {},
+    }));
+
+    const walks = (walkRes.data || [])
+      .map((r) => normalizeWalkEntry(r))
+      .filter(Boolean);
+
+    const aiCache = {
+      text: (aiRes.data && aiRes.data.analysis_text) || null,
+      updatedAt: (aiRes.data && aiRes.data.updated_at) || null,
+      sessionCount: (aiRes.data && aiRes.data.session_count) || 0,
+    };
+
+    return { profile, programs, sessions, walks, aiCache };
+  }
+
+  async function saveProfile(userId, payload) {
+    const client = getClient();
+    const displayName = payload && typeof payload.displayName === 'string' ? payload.displayName.trim() : '';
+    const goalText = payload && typeof payload.goalText === 'string' ? payload.goalText.trim() : '';
+    const rawHeight = parseNumber(payload && payload.heightCm);
+    const heightCm = rawHeight !== null && Number.isFinite(rawHeight) && rawHeight >= 100 && rawHeight <= 250
+      ? Math.round(rawHeight)
+      : null;
+    const rawWeight = parseNumber(payload && payload.weightKg);
+    const weightKg = rawWeight !== null && Number.isFinite(rawWeight) && rawWeight >= 25 && rawWeight <= 350
+      ? Math.round(rawWeight * 10) / 10
+      : null;
+    const shareHistoryWithGroup = !!(payload && payload.shareHistoryWithGroup);
+    const now = new Date().toISOString();
+
+    const { data: updated, error: upErr } = await client
+      .from('profiles')
+      .update({
+        display_name: displayName,
+        goal_text: goalText,
+        height_cm: heightCm,
+        weight_kg: weightKg,
+        share_history_with_group: shareHistoryWithGroup,
+        updated_at: now,
+      })
+      .eq('id', userId)
+      .select('id');
+
+    if (upErr) throw upErr;
+
+    if (!updated || updated.length === 0) {
+      let email = '';
+      try {
+        const authRes = await client.auth.getUser();
+        email = (authRes && authRes.data && authRes.data.user && authRes.data.user.email) || '';
+      } catch (_e) {
+        email = '';
+      }
+      const { error: insErr } = await client.from('profiles').upsert(
+        {
+          id: userId,
+          email: email,
+          display_name: displayName,
+          goal_text: goalText,
+          height_cm: heightCm,
+          weight_kg: weightKg,
+          share_history_with_group: shareHistoryWithGroup,
+          updated_at: now,
+        },
+        { onConflict: 'id' }
+      );
+      if (insErr) throw insErr;
+    }
+
+    return { displayName, goalText, heightCm, weightKg, shareHistoryWithGroup };
+  }
+
+  async function upsertPrograms(userId, list, activeClientId) {
+    const client = getClient();
+    if (!Array.isArray(list) || list.length === 0) return [];
+
+    // Deduplicate by client_id (last write wins) to avoid Postgres upsert conflicts
+    const dedupMap = new Map();
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      if (!p || p.id == null) continue;
+      dedupMap.set(String(p.id), p);
+    }
+    const items = Array.from(dedupMap.values());
+    if (!items.length) return [];
+
+    let targetActiveId = activeClientId ? String(activeClientId) : null;
+    if (!targetActiveId) {
+      const flagged = items.find((p) => p.setActive || p.isActive);
+      if (flagged) targetActiveId = String(flagged.id);
+    }
+
+    if (targetActiveId) {
+      const { error: resetErr } = await client
+        .from('programs')
+        .update({ is_active: false })
+        .eq('user_id', userId)
+        .neq('client_id', targetActiveId);
+      if (resetErr) throw resetErr;
+    }
+
+    const now = new Date().toISOString();
+    const rows = items.map((p) => {
+      const cid = String(p.id);
+      const progJson = p.program || p.program_json || p;
+      const isAct = targetActiveId ? cid === targetActiveId : !!(p.setActive || p.isActive);
+      return {
+        user_id: userId,
+        client_id: cid,
+        name: String(p.name || (progJson && progJson.name) || 'Program').slice(0, 120),
+        description: String(p.description || (progJson && progJson.description) || '').slice(0, 500),
+        program_json: progJson,
+        is_active: isAct,
+        updated_at: now,
+      };
+    });
+
+    const { data, error } = await client
+      .from('programs')
+      .upsert(rows, { onConflict: 'user_id,client_id' })
+      .select('id, client_id, is_active');
+
+    if (error) throw error;
+    return data || [];
+  }
+
+  async function setActiveProgram(userId, clientId) {
+    const client = getClient();
+    const now = new Date().toISOString();
+    const cid = String(clientId);
+
+    const { error: clearErr } = await client
+      .from('programs')
+      .update({ is_active: false })
+      .eq('user_id', userId);
+    if (clearErr) throw clearErr;
+
+    const { error: actErr } = await client
+      .from('programs')
+      .update({ is_active: true, updated_at: now })
+      .eq('user_id', userId)
+      .eq('client_id', cid);
+    if (actErr) throw actErr;
+  }
+
+  async function deleteProgram(userId, clientId) {
+    const client = getClient();
+    const { error } = await client
+      .from('programs')
+      .delete()
+      .eq('user_id', userId)
+      .eq('client_id', String(clientId));
+    if (error) throw error;
+  }
+
+  async function saveSessions(userId, sessionList, resolveExerciseNameFn, resolveDayNameFn) {
+    const client = getClient();
+    if (!Array.isArray(sessionList) || sessionList.length === 0) return {};
+
+    // Deduplicate by client_id (last write wins)
+    const dedupMap = new Map();
+    for (let i = 0; i < sessionList.length; i++) {
+      const s = sessionList[i];
+      if (!s || s.id == null) continue;
+      dedupMap.set(String(s.id), s);
+    }
+    const items = Array.from(dedupMap.values());
+    if (!items.length) return {};
+
+    // Resolve optional program_id UUIDs from programs table
+    const progClientIds = [];
+    const seenProgIds = new Set();
+    for (let i = 0; i < items.length; i++) {
+      const pid = items[i].programId ? String(items[i].programId) : '';
+      if (pid && !seenProgIds.has(pid)) {
+        seenProgIds.add(pid);
+        progClientIds.push(pid);
+      }
+    }
+
+    const progUuidMap = Object.create(null);
+    if (progClientIds.length > 0) {
+      const { data: progRows, error: progErr } = await client
+        .from('programs')
+        .select('id, client_id')
+        .eq('user_id', userId)
+        .in('client_id', progClientIds);
+      if (progErr) throw progErr;
+      for (let i = 0; i < (progRows || []).length; i++) {
+        progUuidMap[progRows[i].client_id] = progRows[i].id;
+      }
+    }
+
+    const sessionRows = [];
+    const parsedSetsByClientId = Object.create(null);
+
+    for (let i = 0; i < items.length; i++) {
+      const s = items[i];
+      const clientId = String(s.id);
+      const dayId = String(s.dayId || 'd1');
+      const progClientId = s.programId ? String(s.programId) : null;
+      const progUuid = progClientId && progUuidMap[progClientId] ? progUuidMap[progClientId] : null;
+
+      let dayName = typeof s.dayName === 'string' ? s.dayName.trim() : '';
+      if (!dayName && typeof resolveDayNameFn === 'function') {
+        dayName = resolveDayNameFn(dayId, progClientId || undefined) || '';
+      }
+      if (!dayName) dayName = dayId;
+
+      const durNum = parseNumber(s.dur);
+      const durationMin = durNum !== null && durNum >= 0 ? Math.round(durNum) : null;
+
+      const fatNum = parseNumber(s.fatigue);
+      const fatigue = fatNum !== null && fatNum >= 1 && fatNum <= 3 ? Math.round(fatNum) : null;
+
+      const notes = typeof s.notes === 'string' && s.notes.trim() ? s.notes.trim().slice(0, 2000) : null;
+
+      let totalSets = 0;
+      let totalVolume = 0;
+      const flatSets = [];
+
+      const setsObj = s.sets && typeof s.sets === 'object' ? s.sets : {};
+      const exIds = Object.keys(setsObj);
+      for (let e = 0; e < exIds.length; e++) {
+        const exId = exIds[e];
+        const arr = Array.isArray(setsObj[exId]) ? setsObj[exId] : [];
+        const exName =
+          typeof resolveExerciseNameFn === 'function'
+            ? resolveExerciseNameFn(exId, progClientId || undefined, dayId) || exId
+            : exId;
+
+        let setIdx = 0;
+        for (let k = 0; k < arr.length; k++) {
+          const entry = arr[k];
+          if (!entry) continue;
+          const rNum = parseNumber(entry.r);
+          const reps = rNum !== null ? Math.round(rNum) : 0;
+          if (!Number.isFinite(reps) || reps <= 0) continue;
+
+          const wNum = parseNumber(entry.w);
+          const weightKg = wNum !== null && wNum >= 0 ? Math.round(wNum * 100) / 100 : null;
+
+          totalSets += 1;
+          totalVolume += (weightKg || 0) * reps;
+
+          flatSets.push({
+            exercise_id: exId,
+            exercise_name: String(exName).slice(0, 140),
+            set_index: setIdx,
+            weight_kg: weightKg,
+            reps: reps,
+          });
+          setIdx += 1;
+        }
+      }
+
+      parsedSetsByClientId[clientId] = flatSets;
+
+      sessionRows.push({
+        user_id: userId,
+        program_id: progUuid,
+        program_client_id: progClientId,
+        client_id: clientId,
+        workout_date: normalizeDate(s.date),
+        day_id: dayId,
+        day_name: dayName.slice(0, 120),
+        duration_min: durationMin,
+        fatigue: fatigue,
+        notes: notes,
+        total_sets: totalSets,
+        total_volume_kg: Math.round(totalVolume * 100) / 100,
+        sore_muscles: Array.isArray(s.soreMuscles) ? s.soreMuscles : [],
+        soreness_logged_at: s.sorenessLoggedAt || null,
+      });
+    }
+
+    const { data: upsertedSessions, error: sessErr } = await client
+      .from('workout_sessions')
+      .upsert(sessionRows, { onConflict: 'user_id,client_id' })
+      .select('id, client_id');
+
+    if (sessErr) throw sessErr;
+
+    const uuidMap = Object.create(null);
+    const sessionUuids = [];
+    for (let i = 0; i < (upsertedSessions || []).length; i++) {
+      const row = upsertedSessions[i];
+      uuidMap[row.client_id] = row.id;
+      sessionUuids.push(row.id);
+    }
+
+    // Replace sets for affected sessions cleanly to avoid duplicates
+    const uuidChunks = chunkArray(sessionUuids, 100);
+    for (let i = 0; i < uuidChunks.length; i++) {
+      const { error: delErr } = await client
+        .from('workout_sets')
+        .delete()
+        .in('session_id', uuidChunks[i]);
+      if (delErr) throw delErr;
+    }
+
+    const allSetRows = [];
+    for (let i = 0; i < sessionUuids.length; i++) {
+      const row = upsertedSessions[i];
+      const setsForSess = parsedSetsByClientId[row.client_id] || [];
+      for (let k = 0; k < setsForSess.length; k++) {
+        allSetRows.push({
+          session_id: row.id,
+          exercise_id: setsForSess[k].exercise_id,
+          exercise_name: setsForSess[k].exercise_name,
+          set_index: setsForSess[k].set_index,
+          weight_kg: setsForSess[k].weight_kg,
+          reps: setsForSess[k].reps,
+        });
+      }
+    }
+
+    const setBatches = chunkArray(allSetRows, 500);
+    for (let i = 0; i < setBatches.length; i++) {
+      const { error: insErr } = await client.from('workout_sets').insert(setBatches[i]);
+      if (insErr) throw insErr;
+    }
+
+    return uuidMap;
+  }
+
+  async function saveSessionSoreness(userId, clientId, soreMuscles, loggedAtIso) {
+    const client = getClient();
+    const muscles = Array.isArray(soreMuscles)
+      ? soreMuscles.map((m) => String(m || '').trim()).filter(Boolean)
+      : [];
+    const loggedAt = loggedAtIso || new Date().toISOString();
+
+    const { error } = await client
+      .from('workout_sessions')
+      .update({
+        sore_muscles: muscles,
+        soreness_logged_at: loggedAt,
+      })
+      .eq('user_id', userId)
+      .eq('client_id', String(clientId));
+
+    if (error) throw error;
+    return { soreMuscles: muscles, sorenessLoggedAt: loggedAt };
+  }
+
+  async function deleteSession(userId, clientId) {
+    const client = getClient();
+    const { error } = await client
+      .from('workout_sessions')
+      .delete()
+      .eq('user_id', userId)
+      .eq('client_id', String(clientId));
+    if (error) throw error;
+  }
+
+  async function addWalks(userId, items) {
+    const client = getClient();
+    if (!Array.isArray(items) || items.length === 0) return;
+
+    const byDate = new Map();
+    for (let i = 0; i < items.length; i++) {
+      const norm = normalizeWalkEntry(items[i]);
+      if (!norm) continue;
+      byDate.set(norm.date, {
+        user_id: userId,
+        walk_date: norm.date,
+        distance_km: norm.distance_km,
+        feeling: norm.feeling,
+      });
+    }
+    const rows = Array.from(byDate.values());
+    if (!rows.length) return;
+
+    const { error } = await client
+      .from('walks')
+      .upsert(rows, { onConflict: 'user_id,walk_date' });
+    if (error) throw error;
+  }
+
+  async function deleteWalk(userId, walkDate) {
+    const client = getClient();
+    const d = typeof walkDate === 'string' ? walkDate.trim().slice(0, 10) : '';
+    if (!d) return;
+
+    const { error } = await client
+      .from('walks')
+      .delete()
+      .eq('user_id', userId)
+      .eq('walk_date', d);
+    if (error) throw error;
+  }
+
+  const GROUP_MEMBER_SELECT =
+    'group_id, user_id, role, joined_at, profiles:user_id (id, display_name, email, height_cm, weight_kg, goal_text, share_history_with_group)';
+
+  function normalizeGroupMembers(rows) {
+    return (rows || []).map((m) => {
+      const prof = m && m.profiles && typeof m.profiles === 'object' ? m.profiles : {};
+      const wVal = prof.weight_kg != null ? prof.weight_kg : m.weight_kg;
+      return {
+        ...m,
+        display_name: m.display_name || prof.display_name || '',
+        email: m.email || prof.email || '',
+        height_cm: prof.height_cm ?? m.height_cm ?? null,
+        weight_kg: wVal != null ? Number(wVal) : null,
+        goal_text: prof.goal_text || m.goal_text || '',
+        share_history_with_group: !!(prof.share_history_with_group ?? m.share_history_with_group),
+      };
+    });
+  }
+
+  async function fetchMyGroup(userId) {
+    const client = getClient();
+
+    const { data: memRows, error: memErr } = await client
+      .from('group_members')
+      .select('group_id, role, joined_at')
+      .eq('user_id', userId)
+      .order('joined_at', { ascending: false })
+      .limit(1);
+
+    if (memErr) throw memErr;
+    if (!memRows || memRows.length === 0) {
+      return { group: null, members: [], invites: [], feed: [], hasMore: false };
+    }
+
+    const groupId = memRows[0].group_id;
+
+    const [groupRes, membersRes, invitesRes, feedRes] = await Promise.all([
+      client
+        .from('groups')
+        .select('id, name, created_by, created_at')
+        .eq('id', groupId)
+        .single(),
+      client
+        .from('group_members')
+        .select(GROUP_MEMBER_SELECT)
+        .eq('group_id', groupId)
+        .order('joined_at', { ascending: true }),
+      client
+        .from('group_invites')
+        .select('id, group_id, email, invited_by, created_at')
+        .eq('group_id', groupId)
+        .order('created_at', { ascending: false }),
+      client
+        .from('group_feed_items')
+        .select('id, group_id, user_id, sender_name, item_type, body, session_id, payload, created_at')
+        .eq('group_id', groupId)
+        .order('id', { ascending: false })
+        .limit(61),
+    ]);
+
+    if (groupRes.error) throw groupRes.error;
+    if (membersRes.error) throw membersRes.error;
+    if (invitesRes.error) throw invitesRes.error;
+    if (feedRes.error) throw feedRes.error;
+
+    const rawFeed = feedRes.data || [];
+    const hasMore = rawFeed.length > 60;
+    const feed = rawFeed.slice(0, 60).reverse();
+    const members = normalizeGroupMembers(membersRes.data);
+
+    return {
+      group: groupRes.data,
+      members: members,
+      invites: invitesRes.data || [],
+      feed: feed,
+      hasMore: hasMore,
+    };
+  }
+
+  async function fetchGroupFeedSince(groupId, afterId, limit) {
+    const client = getClient();
+    const pageSize = typeof limit === 'number' && limit > 0 ? limit : 100;
+
+    let query = client
+      .from('group_feed_items')
+      .select('id, group_id, user_id, sender_name, item_type, body, session_id, payload, created_at')
+      .eq('group_id', groupId);
+
+    if (Number(afterId) > 0) {
+      query = query.gt('id', afterId);
+    }
+
+    const { data, error } = await query
+      .order('id', { ascending: true })
+      .limit(pageSize);
+
+    if (error) throw error;
+    return { items: data || [] };
+  }
+
+  async function fetchGroupMeta(groupId) {
+    const client = getClient();
+    const [membersRes, invitesRes] = await Promise.all([
+      client
+        .from('group_members')
+        .select(GROUP_MEMBER_SELECT)
+        .eq('group_id', groupId)
+        .order('joined_at', { ascending: true }),
+      client
+        .from('group_invites')
+        .select('id, group_id, email, invited_by, created_at')
+        .eq('group_id', groupId)
+        .order('created_at', { ascending: false }),
+    ]);
+
+    if (membersRes.error) throw membersRes.error;
+    if (invitesRes.error) throw invitesRes.error;
+
+    return {
+      members: normalizeGroupMembers(membersRes.data),
+      invites: invitesRes.data || [],
+    };
+  }
+
+  async function fetchMemberProfile(memberUserId, currentUserId) {
+    const client = getClient();
+
+    const [profRes, activeProgRes] = await Promise.all([
+      client
+        .from('profiles')
+        .select('id, display_name, email, height_cm, weight_kg, goal_text, share_history_with_group')
+        .eq('id', memberUserId)
+        .maybeSingle(),
+      client
+        .from('programs')
+        .select('id, name, description, program_json, updated_at')
+        .eq('user_id', memberUserId)
+        .eq('is_active', true)
+        .order('updated_at', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+    ]);
+
+    if (profRes.error) throw profRes.error;
+    const prof = profRes.data;
+    const activeProgram = activeProgRes.error ? null : (activeProgRes.data || null);
+
+    const canViewHistory = Boolean(
+      prof && (prof.share_history_with_group === true || (currentUserId && memberUserId === currentUserId))
+    );
+
+    let sessions = [];
+    if (canViewHistory) {
+      const { data: sessRows, error: sessErr } = await client
+        .from('workout_sessions')
+        .select(
+          'id, workout_date, day_id, day_name, duration_min, fatigue, notes, total_sets, total_volume_kg, created_at'
+        )
+        .eq('user_id', memberUserId)
+        .order('workout_date', { ascending: false })
+        .order('created_at', { ascending: false })
+        .limit(15);
+
+      if (sessErr) throw sessErr;
+
+      const rows = sessRows || [];
+      const sessionIds = rows.map((r) => r.id);
+      const setRows = await fetchSetsForSessions(client, sessionIds);
+
+      const exBySession = Object.create(null);
+      const exMapBySession = Object.create(null);
+      for (let i = 0; i < setRows.length; i++) {
+        const row = setRows[i];
+        const sid = row.session_id;
+        if (!exBySession[sid]) {
+          exBySession[sid] = [];
+          exMapBySession[sid] = Object.create(null);
+        }
+        let exEntry = exMapBySession[sid][row.exercise_id];
+        if (!exEntry) {
+          exEntry = {
+            exerciseId: row.exercise_id,
+            exerciseName: row.exercise_name || row.exercise_id,
+            sets: [],
+          };
+          exMapBySession[sid][row.exercise_id] = exEntry;
+          exBySession[sid].push(exEntry);
+        }
+        exEntry.sets.push({
+          weightKg: row.weight_kg != null ? Number(row.weight_kg) : null,
+          reps: row.reps,
+        });
+      }
+
+      sessions = rows.map((r) => ({
+        ...r,
+        exercises: exBySession[r.id] || [],
+      }));
+    }
+
+    return {
+      profile: prof || null,
+      activeProgram: activeProgram,
+      canViewHistory: canViewHistory,
+      sessions: sessions,
+    };
+  }
+
+  async function fetchOlderFeed(groupId, beforeId, limit) {
+    const client = getClient();
+    const pageSize = typeof limit === 'number' && limit > 0 ? limit : 40;
+
+    const { data, error } = await client
+      .from('group_feed_items')
+      .select('id, group_id, user_id, sender_name, item_type, body, session_id, payload, created_at')
+      .eq('group_id', groupId)
+      .lt('id', beforeId)
+      .order('id', { ascending: false })
+      .limit(pageSize + 1);
+
+    if (error) throw error;
+
+    const rows = data || [];
+    const hasMore = rows.length > pageSize;
+    const items = rows.slice(0, pageSize).reverse();
+
+    return { items, hasMore };
+  }
+
+  async function createGroup(name, emails) {
+    const client = getClient();
+    const cleanEmails = Array.isArray(emails)
+      ? emails.map((e) => String(e).trim().toLowerCase()).filter(Boolean)
+      : [];
+
+    const { data, error } = await client.rpc('create_group_with_members', {
+      p_name: String(name || '').trim(),
+      p_emails: cleanEmails,
+    });
+    if (error) throw error;
+    return data;
+  }
+
+  async function addMemberByEmail(groupId, email) {
+    const client = getClient();
+    const { data, error } = await client.rpc('add_group_member_by_email', {
+      p_group_id: groupId,
+      p_email: String(email || '').trim().toLowerCase(),
+    });
+    if (error) throw error;
+    return data;
+  }
+
+  async function cancelInvite(inviteId) {
+    const client = getClient();
+    const { error } = await client.from('group_invites').delete().eq('id', inviteId);
+    if (error) throw error;
+  }
+
+  async function leaveGroup(groupId) {
+    const client = getClient();
+    const { data, error } = await client.rpc('leave_group', {
+      p_group_id: groupId,
+    });
+    if (error) throw error;
+    return data;
+  }
+
+  async function sendChatMessage(groupId, userId, senderName, body) {
+    const client = getClient();
+    const text = typeof body === 'string' ? body.trim() : '';
+    if (!text) throw new Error('Message cannot be empty');
+
+    const { data, error } = await client
+      .from('group_feed_items')
+      .insert({
+        group_id: groupId,
+        user_id: userId,
+        sender_name: senderName || 'User',
+        item_type: 'message',
+        body: text,
+      })
+      .select()
+      .single();
+
+    if (error) throw error;
+    return data;
+  }
+
+  async function shareWorkoutToGroup(groupId, userId, senderName, sessionUuid, summaryPayload) {
+    const client = getClient();
+    const { data, error } = await client
+      .from('group_feed_items')
+      .insert({
+        group_id: groupId,
+        user_id: userId,
+        sender_name: senderName || 'User',
+        item_type: 'workout_summary',
+        body: null,
+        session_id: sessionUuid || null,
+        payload: summaryPayload || {},
+      })
+      .select()
+      .single();
+
+    if (error) throw error;
+    return data;
+  }
+
+  async function shareWalkToGroup(groupId, userId, senderName, walkPayload) {
+    const client = getClient();
+    const norm = normalizeWalkEntry(walkPayload);
+    const { data, error } = await client
+      .from('group_feed_items')
+      .insert({
+        group_id: groupId,
+        user_id: userId,
+        sender_name: senderName || 'User',
+        item_type: 'walk_summary',
+        body: null,
+        payload: norm || {},
+      })
+      .select()
+      .single();
+
+    if (error) throw error;
+    return data;
+  }
+
+  async function sendGifToGroup(groupId, userId, senderName, gifPayload) {
+    const client = getClient();
+    const p = gifPayload && typeof gifPayload === 'object' ? gifPayload : {};
+    const { data, error } = await client
+      .from('group_feed_items')
+      .insert({
+        group_id: groupId,
+        user_id: userId,
+        sender_name: senderName || 'User',
+        item_type: 'gif',
+        body: null,
+        payload: {
+          gif_url: p.gif_url || '',
+          preview_url: p.preview_url || p.gif_url || '',
+          title: p.title || 'GIF',
+        },
+      })
+      .select()
+      .single();
+
+    if (error) throw error;
+    return data;
+  }
+
+  async function shareProgramToGroup(groupId, userId, senderName, programSnapshot) {
+    const client = getClient();
+    const snap = programSnapshot && typeof programSnapshot === 'object' ? programSnapshot : {};
+    const { data, error } = await client
+      .from('group_feed_items')
+      .insert({
+        group_id: groupId,
+        user_id: userId,
+        sender_name: senderName || 'User',
+        item_type: 'program_share',
+        body: null,
+        payload: snap,
+      })
+      .select()
+      .single();
+
+    if (error) throw error;
+    return data;
+  }
+
+  async function searchGifs(query) {
+    const token = await getAccessToken();
+    const q = typeof query === 'string' ? query.trim() : '';
+    const url = apiUrl('/api/gifs' + (q ? '?q=' + encodeURIComponent(q) : ''));
+    const res = await fetch(url, {
+      method: 'GET',
+      cache: 'no-store',
+      headers: {
+        Accept: 'application/json',
+        Authorization: 'Bearer ' + token,
+      },
+    });
+    if (!res.ok) {
+      throw await buildApiError(res, 'GIF search failed (' + res.status + ')');
+    }
+    const data = await res.json();
+    return Array.isArray(data && data.gifs) ? data.gifs : [];
+  }
+
+  function subscribeGroup(groupId, handlers) {
+    const client = getClient();
+    const opts = handlers || {};
+
+    if (!groupId || typeof client.channel !== 'function') {
+      return {
+        unsubscribe: function () {},
+        track: function () {},
+        untrack: function () {},
+      };
+    }
+
+    let disposed = false;
+    let isSubscribed = false;
+    const presenceKey = opts.userId ? String(opts.userId) : '';
+
+    const channelOpts = presenceKey
+      ? { config: { presence: { key: presenceKey } } }
+      : undefined;
+
+    const channel = client.channel('group:' + groupId, channelOpts);
+
+    function extractOnlineIds() {
+      const ids = new Set();
+      if (!channel || typeof channel.presenceState !== 'function') return ids;
+      const state = channel.presenceState() || {};
+      const keys = Object.keys(state);
+      for (let i = 0; i < keys.length; i++) {
+        const key = keys[i];
+        const metas = Array.isArray(state[key]) ? state[key] : [];
+        if (metas.length === 0) continue;
+        for (let j = 0; j < metas.length; j++) {
+          const meta = metas[j];
+          const uid = meta && meta.user_id ? String(meta.user_id) : String(key);
+          if (uid) ids.add(uid);
+        }
+      }
+      return ids;
+    }
+
+    function emitPresence() {
+      if (disposed) return;
+      if (typeof opts.onPresenceChange === 'function') {
+        opts.onPresenceChange(extractOnlineIds());
+      }
+    }
+
+    function trackPresence() {
+      if (disposed || !isSubscribed || !presenceKey || typeof channel.track !== 'function') return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      try {
+        Promise.resolve(
+          channel.track({
+            user_id: presenceKey,
+            online_at: new Date().toISOString(),
+          })
+        ).catch(function () {});
+      } catch (_e) {
+        // ignore track errors
+      }
+    }
+
+    function untrackPresence() {
+      if (!channel || typeof channel.untrack !== 'function') return;
+      try {
+        Promise.resolve(channel.untrack()).catch(function () {});
+      } catch (_e) {
+        // ignore untrack errors
+      }
+    }
+
+    channel
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'group_feed_items', filter: 'group_id=eq.' + groupId },
+        function (payload) {
+          if (disposed) return;
+          if (typeof opts.onFeedInsert === 'function' && payload && payload.new) {
+            opts.onFeedInsert(payload.new);
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: 'DELETE', schema: 'public', table: 'group_feed_items', filter: 'group_id=eq.' + groupId },
+        function (payload) {
+          if (disposed) return;
+          if (typeof opts.onFeedDelete === 'function' && payload && payload.old) {
+            opts.onFeedDelete(payload.old);
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'group_members', filter: 'group_id=eq.' + groupId },
+        function (payload) {
+          if (disposed) return;
+          if (typeof opts.onMemberChange === 'function') {
+            opts.onMemberChange(payload);
+          }
+        }
+      )
+      .on('presence', { event: 'sync' }, emitPresence)
+      .on('presence', { event: 'join' }, emitPresence)
+      .on('presence', { event: 'leave' }, emitPresence)
+      .subscribe(function (status, err) {
+        if (disposed) return;
+        isSubscribed = status === 'SUBSCRIBED';
+        if (isSubscribed) {
+          trackPresence();
+        }
+        if (typeof opts.onStatusChange === 'function') {
+          opts.onStatusChange(status, err);
+        }
+      });
+
+    return {
+      track: trackPresence,
+      untrack: untrackPresence,
+      unsubscribe: function () {
+        disposed = true;
+        isSubscribed = false;
+        untrackPresence();
+        try {
+          if (typeof client.removeChannel === 'function') {
+            client.removeChannel(channel);
+          } else if (channel && typeof channel.unsubscribe === 'function') {
+            channel.unsubscribe();
+          }
+        } catch (_e) {
+          // ignore cleanup errors
+        }
+      },
+    };
+  }
+
+  async function buildApiError(res, fallbackMsg) {
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    let msg = fallbackMsg;
+    let code = res.status === 401 ? 'AUTH' : undefined;
+
+    if (ct.includes('application/json')) {
+      const json = await res.json().catch(() => null);
+      if (json) {
+        if (json.error) msg = json.error;
+        if (json.code) code = json.code;
+      }
+    }
+
+    const err = new Error(msg);
+    err.status = res.status;
+    if (code) err.code = code;
+    return err;
+  }
+
+  async function streamAnalysis(lang, onChunk) {
+    const token = await getAccessToken();
+    const res = await fetch(apiUrl('/api/analyze'), {
+      method: 'POST',
+      cache: 'no-store',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + token,
+      },
+      body: JSON.stringify({ lang: lang === 'en' ? 'en' : 'tr' }),
+    });
+
+    if (!res.ok) {
+      throw await buildApiError(res, 'Analysis request failed (' + res.status + ')');
+    }
+
+    let full = '';
+    if (res.body && typeof res.body.getReader === 'function') {
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      while (true) {
+        const step = await reader.read();
+        if (step.done) break;
+        const chunk = dec.decode(step.value, { stream: true });
+        if (chunk) {
+          full += chunk;
+          if (typeof onChunk === 'function') onChunk(chunk, full);
+        }
+      }
+      const tail = dec.decode();
+      if (tail) {
+        full += tail;
+        if (typeof onChunk === 'function') onChunk(tail, full);
+      }
+    } else {
+      full = await res.text();
+      if (full && typeof onChunk === 'function') onChunk(full, full);
+    }
+
+    return full.trim();
+  }
+
+  async function generateProgram(prompt, goalText, lang) {
+    const token = await getAccessToken();
+    const res = await fetch(apiUrl('/api/generate-program'), {
+      method: 'POST',
+      cache: 'no-store',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + token,
+      },
+      body: JSON.stringify({
+        prompt: prompt,
+        goalText: goalText || '',
+        lang: lang === 'en' ? 'en' : 'tr',
+      }),
+    });
+
+    if (!res.ok) {
+      throw await buildApiError(res, 'Program generation failed (' + res.status + ')');
+    }
+
+    const data = await res.json();
+    if (!data || !data.program) {
+      throw new Error('Invalid program response');
+    }
+    return data.program;
+  }
+
+  return {
+    loadAllUserData: loadAllUserData,
+    saveProfile: saveProfile,
+    upsertPrograms: upsertPrograms,
+    setActiveProgram: setActiveProgram,
+    deleteProgram: deleteProgram,
+    saveSessions: saveSessions,
+    saveSessionSoreness: saveSessionSoreness,
+    deleteSession: deleteSession,
+    addWalks: addWalks,
+    deleteWalk: deleteWalk,
+    normalizeWalkEntry: normalizeWalkEntry,
+    fetchMyGroup: fetchMyGroup,
+    fetchGroupFeedSince: fetchGroupFeedSince,
+    fetchGroupMeta: fetchGroupMeta,
+    fetchMemberProfile: fetchMemberProfile,
+    fetchOlderFeed: fetchOlderFeed,
+    createGroup: createGroup,
+    addMemberByEmail: addMemberByEmail,
+    cancelInvite: cancelInvite,
+    leaveGroup: leaveGroup,
+    sendChatMessage: sendChatMessage,
+    shareWorkoutToGroup: shareWorkoutToGroup,
+    shareWalkToGroup: shareWalkToGroup,
+    sendGifToGroup: sendGifToGroup,
+    shareProgramToGroup: shareProgramToGroup,
+    searchGifs: searchGifs,
+    subscribeGroup: subscribeGroup,
+    streamAnalysis: streamAnalysis,
+    generateProgram: generateProgram,
+  };
+})();

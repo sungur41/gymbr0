@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Antrenman">
+<meta name="theme-color" content="#0d0e10">
+<link rel="manifest" href="manifest.webmanifest?v=3">
+<link rel="icon" type="image/svg+xml" href="icon.svg?v=3">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=3">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=3">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DotGothic16&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<title>Antrenman</title>
+</head>
+<body>
+<main id="view"></main>
+<div id="modal-root"></div>
+
+<nav id="tabs" class="tabs" aria-label="Menü">
+  <div class="sidebar-brand">
+    <img class="sidebar-logo-img" src="icon.svg?v=3" alt="GymBr0" width="32" height="32">
+    <div class="sidebar-brand-txt">
+      <b>GymBr0</b>
+      <small>TELEMETRY</small>
+    </div>
+  </div>
+  <div class="tabs-list">
+    <button data-tab="workout" class="active" aria-label="Antrenman">
+      <svg class="tic" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>
+      <span>Antrenman</span>
+    </button>
+    <button data-tab="history" aria-label="Geçmiş">
+      <svg class="tic" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="16" rx="3"/><path d="M3.5 9.5h17M8 2.5v3.5M16 2.5v3.5"/></svg>
+      <span>Geçmiş</span>
+    </button>
+    <button data-tab="group" aria-label="Grup">
+      <svg class="tic" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+      <span>Grup</span>
+      <span class="tab-badge hidden" id="group-badge"></span>
+    </button>
+    <button data-tab="settings" aria-label="Ayarlar">
+      <svg class="tic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+      <span>Ayarlar</span>
+    </button>
+    <button data-tab="profile" aria-label="Profil">
+      <svg class="tic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="9.5" r="3"/><path d="M6.7 18.6a6 6 0 0 1 10.6 0"/></svg>
+      <span>Profil</span>
+    </button>
+  </div>
+  <button type="button" class="sidebar-sync sync-ok" id="sidebar-sync-btn" aria-label="Senkronizasyon">
+    <span class="sdot"></span>
+    <span class="sidebar-sync-label" id="sidebar-sync-label">Senkronize</span>
+  </button>
+</nav>
+
+<script src="supabase-lib.js"></script>
+<script src="supabase-config.js"></script>
+<script src="supabase-client.js"></script>
+<script src="data-layer.js"></script>
+<script src="group-chat.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
