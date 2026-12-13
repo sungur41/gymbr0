@@ -832,6 +832,7 @@ const I18N = {
     soreSavedToast: 'Kas ağrısı kaydı alındı.',
     soreNoneToast: 'Harika! Ağrısız toparlanma kaydedildi.',
     exercisesShort: 'hareket',
+    dayExercisesWord: 'Hareketleri',
     groupShareProgBtn: 'Program Paylaş',
     groupShareProgTitle: 'Program Paylaş',
     groupShareProgSub: 'Grup arkadaşlarının tek tıkla kopyalayabilmesi için bir program seç.',
@@ -1187,6 +1188,7 @@ const I18N = {
     soreSavedToast: 'Soreness check-in saved.',
     soreNoneToast: 'Nice! Pain-free recovery logged.',
     exercisesShort: 'ex',
+    dayExercisesWord: 'Exercises',
     groupShareProgBtn: 'Share Program',
     groupShareProgTitle: 'Share Program',
     groupShareProgSub: 'Pick a program to share in chat so teammates can copy it in one tap.',
@@ -1847,6 +1849,7 @@ const nowInit = new Date();
 const ui = {
   tab: 'workout',
   dayId: active ? active.dayId : nextDayId(),
+  dayExercisesOpen: false,
   inSession: !!active,
   open: null,
   calYear: nowInit.getFullYear(),
@@ -2877,6 +2880,31 @@ async function saveSorenessCheckin(muscles) {
   render();
 }
 
+function capWordLocale(w) {
+  const s = String(w || '').trim();
+  if (!s) return '';
+  return s[0].toLocaleUpperCase(lang === 'en' ? 'en-US' : 'tr-TR') + s.slice(1);
+}
+
+function formatShortDayFocus(day) {
+  if (!day) return '';
+  let raw = String(day.focus || '').trim();
+  if (!raw) {
+    const nm = String(day.name || '').trim();
+    if (!nm || /^(\d+\.\s*G[üu]n|Day\s*\d+)$/i.test(nm)) return '';
+    raw = nm;
+  }
+  const slashHead = raw.split('/')[0].trim();
+  const parts = slashHead.split(/[·•,+|]+/).map(s => s.trim()).filter(Boolean);
+  if (parts.length >= 2) {
+    const w1 = parts[0].split(/\s+/)[0];
+    const w2 = parts[1].split(/\s+/)[0];
+    return `${capWordLocale(w1)} · ${capWordLocale(w2)}`;
+  }
+  const words = (parts[0] || slashHead).split(/\s+/).filter(Boolean).slice(0, 2);
+  return words.map(capWordLocale).join(' ');
+}
+
 function renderWorkout() {
   const progObj = currentProgramObj();
   if ((!active && (!onboarded || programs.length === 0)) || !progObj) {
@@ -2935,8 +2963,10 @@ function renderWorkout() {
     const isSel = d.id === selected.id;
     const isNext = d.id === next;
     const setsCount = d.exercises.reduce((s, ex) => s + ex.sets, 0);
+    const focusTag = formatShortDayFocus(d);
     return `<button type="button" class="day-tile ${isSel ? 'selected' : ''}" data-day="${d.id}" aria-label="${esc(d.name)}">
       <div class="day-num">${idx + 1}</div>
+      ${focusTag ? `<div class="day-focus">${esc(focusTag)}</div>` : ''}
       <div class="day-tile-meta">${isNext ? `<span class="next-tag">${tr('nextTag')}</span>` : `${setsCount} ${tr('setsWord')}`}</div>
     </button>`;
   }).join('');
@@ -2981,6 +3011,16 @@ function renderWorkout() {
         <div class="start-panel">
           <div class="day-grid ${gridCols}">${dayTiles}</div>
           <button type="button" class="btn big lime" id="start">${mainBtnLabel}</button>
+          <div class="mob-ex-section">
+            <button type="button" class="mob-ex-toggle" data-toggle-day-ex="1" aria-expanded="${ui.dayExercisesOpen ? 'true' : 'false'}">
+              <span class="mob-ex-toggle-txt">
+                <b>${esc(selected.name)} ${esc(tr('dayExercisesWord'))}</b>
+                <span class="mob-ex-toggle-meta">· ${selected.exercises.length} ${esc(tr('exercisesShort'))} (${totalSetsSel} ${esc(tr('setsWord'))})</span>
+              </span>
+              <span class="mob-ex-chev" aria-hidden="true">${ui.dayExercisesOpen ? IC.chevU : IC.chevD}</span>
+            </button>
+            ${ui.dayExercisesOpen ? `<div class="mob-ex-body">${preview}</div>` : ''}
+          </div>
         </div>
         <div class="action-stack">${walkBtn}</div>
       </div>
@@ -4030,6 +4070,8 @@ view.addEventListener('click', async e => {
     if (t.id === 'sore-none') { saveSorenessCheckin([]); return; }
     const dayBtn = t.closest('[data-day]');
     if (dayBtn) { userPickedDay = true; ui.dayId = dayBtn.dataset.day; render(); return; }
+    const toggleExBtn = t.closest('[data-toggle-day-ex]');
+    if (toggleExBtn) { ui.dayExercisesOpen = !ui.dayExercisesOpen; render(); return; }
     if (t.id === 'start') return startWorkout();
     if (t.id === 'finish') return openFinishModal();
     if (t.id === 'cancel') {
