@@ -1,6 +1,6 @@
 {
-  "name": "Antrenman Programım",
-  "short_name": "Antrenman",
+  "name": "GymBr0",
+  "short_name": "GymBr0",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

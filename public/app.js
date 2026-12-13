@@ -495,7 +495,7 @@ const AI_PROMPT_EXAMPLES = {
 
 const I18N = {
   tr: {
-    appTitle: 'Antrenman',
+    appTitle: 'GymBr0',
     tabWorkout: 'Antrenman',
     tabHistory: 'Geçmiş',
     tabGroup: 'Grup',
@@ -851,7 +851,7 @@ const I18N = {
     close: 'Kapat'
   },
   en: {
-    appTitle: 'Workouts',
+    appTitle: 'GymBr0',
     tabWorkout: 'Workouts',
     tabHistory: 'History',
     tabGroup: 'Group',
@@ -3700,7 +3700,7 @@ function render() {
     ? { start: activeEl.selectionStart, end: activeEl.selectionEnd }
     : null;
   document.documentElement.lang = lang;
-  document.title = tr('appTitle');
+  document.title = 'GymBr0';
   view.innerHTML = ({
     workout: renderWorkout,
     history: renderHistory,
