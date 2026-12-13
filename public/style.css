@@ -120,8 +120,10 @@ h1,h2,h3,.bcard-title,.ai-title,.cal-title,.sidebar-brand-txt b,.btn{font-family
 }
 .start-panel .day-grid{margin-bottom:12px}
 .day-tile{
-  background:#0d0e10;border:1px solid var(--border);border-radius:14px;padding:11px 6px;
-  color:var(--text);text-align:center;display:flex;flex-direction:column;align-items:center;gap:6px;
+  background:#0d0e10;border:1px solid var(--border);border-radius:14px;
+  min-height:112px;padding:14px 10px;
+  color:var(--text);text-align:center;display:flex;flex-direction:column;align-items:center;
+  justify-content:space-between;gap:6px;
   transition:background .15s,border-color .15s,transform .1s;min-width:0;
   position:relative;overflow:hidden
 }
@@ -309,6 +311,16 @@ h1,h2,h3,.bcard-title,.ai-title,.cal-title,.sidebar-brand-txt b,.btn{font-family
 .cal-detail-btns .ghost{height:34px;padding:0 13px;justify-content:center}
 
 /* ---- hacim / ilerleme bar kartı ---- */
+.sess-sticky-head{
+  position:sticky;top:0;z-index:25;background:#0d0e10;
+  margin:calc(-16px - var(--safe-t)) calc(-16px - var(--safe-r)) 12px calc(-16px - var(--safe-l));
+  padding:calc(12px + var(--safe-t)) calc(16px + var(--safe-r)) 12px calc(16px + var(--safe-l));
+  border-bottom:1px solid var(--border)
+}
+.sess-sticky-head .topbar{margin:0 0 10px}
+.sess-sticky-head .topbar h1{font-size:22px}
+.sess-sticky-head .vol-card{margin:0;padding:12px 15px;border-radius:16px}
+.sess-sticky-head .vol-num{font-size:26px}
 .sess-timer{
   font-family:var(--font-mono);font-variant-numeric:tabular-nums;
   color:var(--lime);font-weight:600;letter-spacing:.03em
@@ -618,7 +630,8 @@ input.inp:focus,select.inp:focus,textarea:focus{
 
 /* ---- grup sohbeti (Clash Royale tarzı tek akış) ---- */
 .chat-shell{
-  display:flex;flex-direction:column;min-height:calc(100dvh - 170px - var(--safe-t) - var(--safe-b))
+  display:flex;flex-direction:column;min-height:calc(100dvh - 170px - var(--safe-t) - var(--safe-b));
+  overscroll-behavior-y:contain
 }
 .chat-head{
   position:sticky;top:calc(6px + var(--safe-t));z-index:20;
@@ -643,7 +656,8 @@ input.inp:focus,select.inp:focus,textarea:focus{
   box-shadow:0 0 6px var(--lime-glow);flex-shrink:0
 }
 .chat-feed{
-  display:flex;flex-direction:column;gap:10px;padding-bottom:72px;flex:1
+  display:flex;flex-direction:column;gap:10px;padding-bottom:72px;flex:1;
+  overflow-anchor:none;overscroll-behavior-y:contain
 }
 .chat-more-btn{align-self:center;width:auto;min-width:160px;margin:0 0 6px}
 .chat-empty{text-align:center;color:var(--sub);font-size:13.5px;padding:28px 18px}
@@ -738,6 +752,7 @@ input.inp:focus,select.inp:focus,textarea:focus{
   margin-top:9px;padding:8px 10px;border-radius:12px;
   background:var(--input);border:1px solid var(--border);color:#d6d6dc;font-size:12px;line-height:1.4
 }
+.share-note-label{font-family:var(--font-display);font-weight:700;color:var(--text);margin-right:3px}
 
 .chat-compose{
   position:fixed;left:0;right:0;bottom:calc(var(--tabs-h) + var(--tabs-safe-b));
@@ -1147,15 +1162,18 @@ input.inp:focus,select.inp:focus,textarea:focus{
   .desk-wk-list>.sec-head:first-child{margin-top:0}
   .desk-wk-coach>.ai-card:first-child{margin-top:0}
 
-  /* Aktif antrenman ekranı: 2 sütun */
-  .desk-sess-grid{
-    display:grid;grid-template-columns:minmax(300px,360px) minmax(0,1fr);
-    grid-template-rows:auto 1fr;gap:16px 24px;align-items:start
+  /* Aktif antrenman ekranı: sticky başlık + 2 sütun */
+  .sess-sticky-head{
+    margin:-24px -32px 20px;padding:18px 32px 14px;
+    background:#0d0e10;border-bottom:1px solid var(--border)
   }
-  .desk-sess-grid>.vol-card{grid-column:1;grid-row:1;margin:0}
-  .desk-sess-actions{grid-column:1;grid-row:2;margin-top:0}
-  .desk-sess-exercises{grid-column:2;grid-row:1 / span 2}
+  .sess-sticky-head .topbar{margin:0 0 12px}
+  .desk-sess-grid{
+    display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:24px;align-items:start
+  }
+  .desk-sess-exercises{grid-column:1;grid-row:1}
   .desk-sess-exercises>.card:first-child{margin-top:0}
+  .desk-sess-actions{grid-column:2;grid-row:1;position:sticky;top:170px;margin-top:0}
 
   /* Geçmiş, Profil, Ayarlar: 2 sütun */
   .desk-split{

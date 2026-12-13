@@ -131,8 +131,9 @@ window.GroupChatUI = (function () {
         '</button>'
       : '';
 
+    const notePrefix = t(ctx, 'noteLabel', 'Not:', 'Note:');
     const noteHtml = payload.notes
-      ? '<div class="wcard-note">' + esc(payload.notes) + '</div>'
+      ? '<div class="wcard-note"><span class="share-note-label">' + esc(notePrefix) + '</span> ' + esc(payload.notes) + '</div>'
       : '';
 
     const itemUserId = item.user_id || item.userId || null;
@@ -268,13 +269,17 @@ window.GroupChatUI = (function () {
       : '';
 
     const detailCue = t(ctx, 'groupProgDetailsCue', 'Detaylar', 'Details');
+    const notePrefix = t(ctx, 'noteLabel', 'Not:', 'Note:');
+    const progNoteHtml = payload.notes && payload.notes !== progDesc
+      ? '<div class="wcard-note"><span class="share-note-label">' + esc(notePrefix) + '</span> ' + esc(payload.notes) + '</div>'
+      : '';
     const bodyInnerHtml =
       '<div class="pcard-title-row">' +
         '<div class="pcard-title-top">' +
           '<b class="pcard-title">' + esc(progName) + '</b>' +
           '<span class="pcard-detail-cue">' + esc(detailCue) + ' ›</span>' +
         '</div>' +
-        (progDesc ? '<p class="pcard-desc">' + esc(progDesc) + '</p>' : '') +
+        (progDesc ? '<p class="pcard-desc"><span class="share-note-label">' + esc(notePrefix) + '</span> ' + esc(progDesc) + '</p>' : '') +
       '</div>' +
       daysHtml;
 
@@ -289,6 +294,7 @@ window.GroupChatUI = (function () {
           daysBadge +
         '</div>' +
         bodyHtml +
+        progNoteHtml +
         copyBtnHtml +
       '</article>'
     );
@@ -342,6 +348,11 @@ window.GroupChatUI = (function () {
           '<span class="wcard-stats">' + esc(t(ctx, 'walkHistTitle', 'Yürüyüş / Koşu', 'Walk / Run')) + '</span>' +
         '</div>';
 
+    const walkNotePrefix = t(ctx, 'noteLabel', 'Not:', 'Note:');
+    const walkNoteHtml = payload.notes
+      ? '<div class="wcard-note"><span class="share-note-label">' + esc(walkNotePrefix) + '</span> ' + esc(payload.notes) + '</div>'
+      : '';
+
     return (
       '<article class="chat-wcard' + (mine ? ' mine' : '') + '">' +
         '<div class="wcard-head">' +
@@ -351,6 +362,7 @@ window.GroupChatUI = (function () {
         '<div class="wcard-metrics">' +
           metricsInner +
         '</div>' +
+        walkNoteHtml +
       '</article>'
     );
   }
@@ -507,15 +519,7 @@ window.GroupChatUI = (function () {
       '</span>';
     }
 
-    const loadMoreBtn = g.hasMore
-      ? '<button type="button" class="btn sec sm chat-more-btn" id="grp-load-more"' + (g.loadingMore ? ' disabled' : '') + '>' +
-          t(ctx, 'groupLoadMore', 'Eski mesajları yükle', 'Load older messages') +
-        '</button>'
-      : '';
-
-    const feedBody = feed.length === 0
-      ? '<div class="bcard chat-empty">' + tr('groupFeedEmpty') + '</div>'
-      : feed.map(function (item) { return renderFeedItem(ctx, item, currentUserId); }).join('');
+    const feedInner = renderFeedItemsHtml(ctx);
 
     const sendSvg = '<svg class="ic" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
     const progSvg = '<svg class="ic sm" viewBox="0 0 24 24"><rect x="4" y="3.5" width="16" height="17" rx="2.5"/><path d="M8 8.5h8M8 12.5h8M8 16.5h5"/></svg>';
@@ -529,8 +533,7 @@ window.GroupChatUI = (function () {
         '<div class="grp-desk-main">' +
           '<div class="chat-shell">' +
             '<div id="chat-feed" class="chat-feed">' +
-              loadMoreBtn +
-              feedBody +
+              feedInner +
             '</div>' +
             '<div class="chat-compose">' +
               gifDrawerHtml +
@@ -1190,11 +1193,29 @@ window.GroupChatUI = (function () {
     );
   }
 
+  function renderFeedItemsHtml(ctx) {
+    const tr = ctx.tr;
+    const auth = ctx.authState || {};
+    const g = ctx.groupState || {};
+    const feed = Array.isArray(g.feed) ? g.feed : [];
+    const currentUserId = auth.user && auth.user.id ? auth.user.id : null;
+    const loadMoreBtn = g.hasMore
+      ? '<button type="button" class="btn sec sm chat-more-btn" id="grp-load-more"' + (g.loadingMore ? ' disabled' : '') + '>' +
+          t(ctx, 'groupLoadMore', 'Eski mesajları yükle', 'Load older messages') +
+        '</button>'
+      : '';
+    const feedBody = feed.length === 0
+      ? '<div class="bcard chat-empty">' + tr('groupFeedEmpty') + '</div>'
+      : feed.map(function (item) { return renderFeedItem(ctx, item, currentUserId); }).join('');
+    return loadMoreBtn + feedBody;
+  }
+
   function scrollFeedToBottom(opts) {
     const instant = opts && opts.instant;
     const run = function () {
       const feed = document.getElementById('chat-feed');
       if (!feed) return;
+      feed.scrollTop = feed.scrollHeight;
       const docH = document.documentElement ? document.documentElement.scrollHeight : 0;
       const bodyH = document.body ? document.body.scrollHeight : 0;
       const maxH = Math.max(docH, bodyH);
@@ -1217,12 +1238,13 @@ window.GroupChatUI = (function () {
       setTimeout(run, 0);
     }
     if (instant) {
-      setTimeout(run, 120);
+      setTimeout(run, 80);
     }
   }
 
   return {
     renderGroupTab: renderGroupTab,
+    renderFeedItemsHtml: renderFeedItemsHtml,
     renderGroupInfoModal: renderGroupInfoModal,
     renderMemberProfileModal: renderMemberProfileModal,
     renderShareProgramModal: renderShareProgramModal,

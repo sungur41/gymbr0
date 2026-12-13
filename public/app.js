@@ -1459,11 +1459,53 @@ function sortFeedAscending(list) {
   });
 }
 
+function buildGroupChatCtx() {
+  return {
+    esc,
+    tr,
+    fmtNum,
+    fmtDate,
+    getFatigueMeta,
+    IC,
+    topbar,
+    authState,
+    groupState,
+    copiedProgIds: copiedProgFeedIds,
+    ui,
+    lang
+  };
+}
+
+function isNearGroupBottom() {
+  if (groupPinBottomOnOpen) return true;
+  const docH = document.documentElement ? document.documentElement.scrollHeight : 0;
+  const bodyH = document.body ? document.body.scrollHeight : 0;
+  const maxH = Math.max(docH, bodyH);
+  return (window.scrollY + window.innerHeight) >= (maxH - 140);
+}
+
+function refreshGroupFeedDOM(opts) {
+  const feedEl = $('#chat-feed');
+  if (feedEl && window.GroupChatUI && typeof window.GroupChatUI.renderFeedItemsHtml === 'function') {
+    feedEl.innerHTML = window.GroupChatUI.renderFeedItemsHtml(buildGroupChatCtx());
+    if (opts && opts.stickToBottom && typeof window.GroupChatUI.scrollFeedToBottom === 'function') {
+      window.GroupChatUI.scrollFeedToBottom({ instant: !!(opts && opts.instant) });
+    }
+    return;
+  }
+  render();
+  if (opts && opts.stickToBottom && window.GroupChatUI) {
+    window.GroupChatUI.scrollFeedToBottom({ instant: true });
+  }
+}
+
 function mergeFeedItems(rows, opts) {
   const arr = Array.isArray(rows) ? rows : (rows ? [rows] : []);
   if (!arr.length) return 0;
   const shouldScroll = !!(opts && opts.shouldScroll);
+  const forceBottom = !!(opts && opts.forceBottom);
   const trackUnread = !(opts && opts.trackUnread === false);
+  const wasNearBottom = ui.tab === 'group' ? isNearGroupBottom() : false;
   const existingKeys = new Set(groupState.feed.map(x => String(x.id)));
   let addedCount = 0;
   let newUnread = 0;
@@ -1484,8 +1526,8 @@ function mergeFeedItems(rows, opts) {
   if (addedCount > 0) {
     groupState.feed = sortFeedAscending(groupState.feed);
     if (ui.tab === 'group') {
-      render();
-      if (shouldScroll && window.GroupChatUI) window.GroupChatUI.scrollFeedToBottom();
+      const shouldStick = forceBottom || (shouldScroll && wasNearBottom);
+      refreshGroupFeedDOM({ stickToBottom: shouldStick, instant: forceBottom });
     } else if (newUnread > 0) {
       groupState.unread += newUnread;
       updateGroupBadge();
@@ -1495,7 +1537,11 @@ function mergeFeedItems(rows, opts) {
 }
 
 function appendFeedItem(item, shouldScroll) {
-  return mergeFeedItems(item ? [item] : [], { shouldScroll: !!shouldScroll, trackUnread: true }) > 0;
+  return mergeFeedItems(item ? [item] : [], {
+    shouldScroll: !!shouldScroll,
+    forceBottom: !!shouldScroll,
+    trackUnread: true
+  }) > 0;
 }
 
 function subscribeToActiveGroup(gid) {
@@ -2918,16 +2964,18 @@ function renderWorkout() {
     const st = sessionStats({ sets: active.sets });
     const pct = totalSets ? Math.min(100, Math.round((st.sets / totalSets) * 100)) : 0;
     const backBtn = `<button type="button" class="circle-btn" id="back-home" aria-label="${tr('backAria')}" title="${tr('backBtnTitle')}">${IC.back}</button>`;
-    return topbar(esc(day.name), `${esc(day.focus || progObj.name)} · <span class="sess-timer" id="sess-timer">${formatElapsed(active.startedAt)}</span>`, { leftBtn: backBtn }) + `
-      <div class="desk-sess-grid">
-        <div class="vol-card">
-          <div class="vol-fill" id="a-fill" style="width:${pct}%"></div>
-          <div class="vol-left">
-            <div class="vol-title">${tr('workoutVol')}</div>
-            <div class="vol-sub" id="s-sets">${tr('setsProgress', { sets: st.sets, total: totalSets, ex: st.ex })}</div>
-          </div>
-          <div class="vol-right"><span class="vol-num" id="s-vol">${fmtNum(st.vol)}</span><span class="vol-unit">kg</span></div>
+    return `<div class="sess-sticky-head">` +
+      topbar(esc(day.name), `${esc(day.focus || progObj.name)} · <span class="sess-timer" id="sess-timer">${formatElapsed(active.startedAt)}</span>`, { leftBtn: backBtn }) +
+      `<div class="vol-card">
+        <div class="vol-fill" id="a-fill" style="width:${pct}%"></div>
+        <div class="vol-left">
+          <div class="vol-title">${tr('workoutVol')}</div>
+          <div class="vol-sub" id="s-sets">${tr('setsProgress', { sets: st.sets, total: totalSets, ex: st.ex })}</div>
         </div>
+        <div class="vol-right"><span class="vol-num" id="s-vol">${fmtNum(st.vol)}</span><span class="vol-unit">kg</span></div>
+      </div>` +
+    `</div>
+      <div class="desk-sess-grid">
         <div class="desk-sess-exercises">${day.exercises.map(exerciseCard).join('')}</div>
         <div class="desk-sess-actions">
           <button type="button" class="btn big" id="finish">${IC.check}${tr('finishBtn')}</button>
@@ -3144,20 +3192,7 @@ function renderGroup() {
   if (!window.GroupChatUI) {
     return topbar(tr('tabGroup')) + `<div class="bcard"><p class="bcard-sub">${tr('groupLoading')}</p></div>`;
   }
-  return window.GroupChatUI.renderGroupTab({
-    esc,
-    tr,
-    fmtNum,
-    fmtDate,
-    getFatigueMeta,
-    IC,
-    topbar,
-    authState,
-    groupState,
-    copiedProgIds: copiedProgFeedIds,
-    ui,
-    lang
-  });
+  return window.GroupChatUI.renderGroupTab(buildGroupChatCtx());
 }
 
 function refreshGifGridDOM() {
@@ -3504,10 +3539,10 @@ function renderProfile() {
     `<div class="desk-split desk-profile-grid">
       <div class="desk-col-side">${renderAccountCard()}</div>
       <div class="desk-col-main">
-        <div class="sec-head"><h2>${tr('aiGenHead')}</h2><span>AI</span></div>
-        ${renderAiGeneratorCard()}
         <div class="sec-head"><h2>${tr('myProgs', { n: programs.length })}</h2><button type="button" class="ghost" id="new-prog">${IC.plus}${tr('newBtn')}</button></div>
         <div class="bcard">${progRows}</div>
+        <div class="sec-head"><h2>${tr('aiGenHead')}</h2><span>AI</span></div>
+        ${renderAiGeneratorCard()}
         <div class="sec-head"><h2>${tr('templatesHead')}</h2><span>${tr('templatesSub')}</span></div>
         <div class="bcard"><div class="tpl-grid">${tplBtns}</div></div>
       </div>
@@ -3955,13 +3990,23 @@ view.addEventListener('submit', async e => {
       if (inserted) appendFeedItem(inserted, true);
     } catch (err) {
       groupState.chatDraft = text;
+      const curInp = $('#chat-input');
+      if (curInp && !curInp.value) curInp.value = text;
       showToast((err && err.message) || tr('groupSendErr'));
     } finally {
       groupState.sending = false;
-      render();
-      if (window.GroupChatUI) window.GroupChatUI.scrollFeedToBottom({ instant: true });
+      const feedEl = $('#chat-feed');
+      const curSendBtn = $('#chat-send');
+      if (feedEl && curSendBtn) {
+        curSendBtn.disabled = false;
+      } else {
+        render();
+      }
       const nextInp = $('#chat-input');
-      if (nextInp) nextInp.focus();
+      if (nextInp) nextInp.focus({ preventScroll: true });
+      if (window.GroupChatUI) {
+        requestAnimationFrame(() => window.GroupChatUI.scrollFeedToBottom({ instant: true }));
+      }
     }
   }
 });
