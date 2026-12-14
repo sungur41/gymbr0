@@ -168,6 +168,10 @@ export async function handleAnalyze(
   env: Env,
   ctx: WorkerExecutionContext
 ): Promise<Response> {
+  if (req.method !== "GET" && req.method !== "POST") {
+    return jsonResponse({ error: "Bu istek yöntemi desteklenmiyor." }, 405);
+  }
+
   const supaCtx = await resolveSupabaseContext(req, env);
   if (!supaCtx) return unauthorizedResponse();
 
@@ -191,12 +195,27 @@ export async function handleAnalyze(
       });
     }
 
-    if (req.method !== "POST") {
-      return jsonResponse({ error: "Method not allowed" }, 405);
+    const rawBody = await req.text();
+    let reqBody: { lang?: unknown } = { lang: "tr" };
+    if (rawBody.trim() !== "") {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawBody);
+      } catch {
+        return jsonResponse(
+          { error: "Geçersiz istek gövdesi. JSON nesnesi bekleniyor." },
+          400
+        );
+      }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return jsonResponse(
+          { error: "Geçersiz istek gövdesi. JSON nesnesi bekleniyor." },
+          400
+        );
+      }
+      reqBody = parsed as { lang?: unknown };
     }
-
-    const reqBody = (await req.json().catch(() => ({}))) as { lang?: string };
-    const lang: "tr" | "en" = reqBody?.lang === "en" ? "en" : "tr";
+    const lang: "tr" | "en" = reqBody.lang === "en" ? "en" : "tr";
     isEn = lang === "en";
 
     if (!getGeminiConfig(env).apiKey) {
@@ -265,7 +284,11 @@ export async function handleAnalyze(
         ? "• You don't have any logged workouts or walk/runs yet. Once you finish your first workout, I'll analyze your weights, reps, and fatigue here."
         : "• Henüz kayıtlı antrenman veya yürüyüş/koşu verin yok. İlk antrenmanını bitirdiğinde ağırlık, tekrar ve yorgunluk analizini buradan yapacağım.";
       return new Response(msg, {
-        headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+        headers: {
+          "content-type": "text/plain; charset=utf-8",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+        },
       });
     }
 
@@ -410,14 +433,11 @@ export async function handleAnalyze(
                   },
                   "user_id"
                 )
-                .then(({ error: upsertErr }) => {
-                  if (upsertErr) console.error("ai_analyses upsert error:", upsertErr);
-                })
+                .catch(() => {})
             );
           }
           controller.close();
         } catch (err) {
-          console.error("AI stream error:", err);
           controller.error(err);
         }
       },
@@ -427,10 +447,10 @@ export async function handleAnalyze(
       headers: {
         "content-type": "text/plain; charset=utf-8",
         "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
       },
     });
   } catch (err) {
-    console.error("analyze handler error:", err);
     if (err instanceof GeminiError) {
       const friendly = toUserFriendlyError(err, isEn);
       return jsonResponse({ error: friendly.message }, friendly.status);

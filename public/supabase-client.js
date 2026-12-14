@@ -22,14 +22,25 @@
   }
 
   async function fetchRemoteConfig() {
+    var controller =
+      typeof global.AbortController === 'function' ? new global.AbortController() : null;
+    var timer = controller
+      ? setTimeout(function () {
+          controller.abort();
+        }, 6000)
+      : null;
     try {
       var configUrl =
         typeof global.getApiUrl === 'function' ? global.getApiUrl('/api/config') : '/api/config';
-      var res = await fetch(configUrl, {
+      var fetchOpts = {
         method: 'GET',
         cache: 'no-store',
         headers: { Accept: 'application/json' },
-      });
+      };
+      if (controller) {
+        fetchOpts.signal = controller.signal;
+      }
+      var res = await fetch(configUrl, fetchOpts);
       if (!res.ok) return null;
       var data = await res.json();
       var url = cleanStr(data && data.supabaseUrl);
@@ -38,6 +49,10 @@
       return { url: url, anonKey: anonKey };
     } catch (_) {
       return null;
+    } finally {
+      if (timer !== null) {
+        clearTimeout(timer);
+      }
     }
   }
 
@@ -109,13 +124,6 @@
 
   function isConfigured() {
     return Boolean(client && currentConfig.url && currentConfig.anonKey);
-  }
-
-  function getConfig() {
-    return {
-      url: currentConfig.url,
-      anonKey: currentConfig.anonKey,
-    };
   }
 
   function requireClient() {
@@ -244,7 +252,6 @@
     init: init,
     getClient: getClient,
     isConfigured: isConfigured,
-    getConfig: getConfig,
     getSession: getSession,
     getAccessToken: getAccessToken,
     signUp: signUp,

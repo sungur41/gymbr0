@@ -335,9 +335,6 @@ async function callWithFallback(
     ) {
       const retryElapsed = Date.now() - attemptStart;
       const retryTimeoutMs = Math.max(4000, attemptTimeoutMs - retryElapsed);
-      console.warn(
-        `Gemini model "${model}" rejected thinkingConfig; retrying without thinkingConfig.`
-      );
       result = await fetchGeminiOnce(
         model,
         config.apiKey,
@@ -361,9 +358,6 @@ async function callWithFallback(
     lastError = result.error;
     const hasNext = i + 1 < models.length;
     if (hasNext && isFallbackEligible(result.error)) {
-      console.warn(
-        `Gemini model "${model}" failed (${result.error.code} / ${result.error.status}); falling back to "${models[i + 1]}".`
-      );
       continue;
     }
 
@@ -393,21 +387,30 @@ export async function generateGeminiJson(
     throw new GeminiError("GEMINI_API_KEY is not configured", 503, "MISSING_KEY");
   }
 
+  const startedAt = Date.now();
+  const baseTimeoutMs = opts.timeoutMs ?? 18000;
   let lastError: GeminiError | null = null;
+
   for (let i = 0; i < config.models.length; i++) {
     const model = config.models[i];
-    const { res } = await callWithFallback(env, {
-      stream: false,
-      systemPrompt: opts.systemPrompt,
-      userPrompt: opts.userPrompt,
-      temperature: opts.temperature ?? 0.4,
-      maxOutputTokens: opts.maxOutputTokens ?? 4096,
-      timeoutMs: opts.timeoutMs ?? 18000,
-      responseMimeType: "application/json",
-      modelsOverride: [model],
-    });
+    const elapsed = Date.now() - startedAt;
+    const attemptTimeoutMs =
+      i === 0
+        ? baseTimeoutMs
+        : Math.min(14000, Math.max(7000, 26000 - elapsed));
 
     try {
+      const { res } = await callWithFallback(env, {
+        stream: false,
+        systemPrompt: opts.systemPrompt,
+        userPrompt: opts.userPrompt,
+        temperature: opts.temperature ?? 0.4,
+        maxOutputTokens: opts.maxOutputTokens ?? 4096,
+        timeoutMs: attemptTimeoutMs,
+        responseMimeType: "application/json",
+        modelsOverride: [model],
+      });
+
       let payload: unknown;
       try {
         payload = await res.json();
@@ -433,9 +436,6 @@ export async function generateGeminiJson(
       if (err instanceof GeminiError) {
         lastError = err;
         if (i + 1 < config.models.length && isFallbackEligible(err)) {
-          console.warn(
-            `Gemini model "${model}" returned ${err.code}; falling back to "${config.models[i + 1]}".`
-          );
           continue;
         }
       }
@@ -457,13 +457,47 @@ export interface OpenGeminiStreamOptions {
   timeoutMs?: number;
 }
 
+const DEFAULT_STREAM_TIMEOUT_MS = 25_000;
+
+async function readStreamWithDeadline(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  remainingMs: number
+): Promise<ReadableStreamReadResult<Uint8Array>> {
+  if (remainingMs <= 0) {
+    throw new GeminiError("Gemini stream timed out", 504, "TIMEOUT");
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      reader.read(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(
+            new GeminiError(
+              `Gemini stream timed out after ${remainingMs}ms`,
+              504,
+              "TIMEOUT"
+            )
+          );
+        }, remainingMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 async function* iterateGeminiSse(
-  body: ReadableStream<Uint8Array>
+  body: ReadableStream<Uint8Array>,
+  streamTimeoutMs = DEFAULT_STREAM_TIMEOUT_MS
 ): AsyncGenerator<string> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
+  const deadline = Date.now() + streamTimeoutMs;
   let buffer = "";
   let dataLines: string[] = [];
+  let completed = false;
 
   const flushEvent = (): string => {
     if (dataLines.length === 0) return "";
@@ -481,8 +515,14 @@ async function* iterateGeminiSse(
 
   try {
     while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
+      const { value, done } = await readStreamWithDeadline(
+        reader,
+        deadline - Date.now()
+      );
+      if (done) {
+        completed = true;
+        break;
+      }
 
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split(/\r?\n/);
@@ -515,6 +555,9 @@ async function* iterateGeminiSse(
     const trailing = flushEvent();
     if (trailing) yield trailing;
   } finally {
+    if (!completed) {
+      await reader.cancel().catch(() => {});
+    }
     reader.releaseLock();
   }
 }

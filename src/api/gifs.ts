@@ -1,5 +1,6 @@
 import type { Env } from "../types";
 import {
+  fetchWithTimeout,
   jsonResponse,
   resolveSupabaseContext,
   unauthorizedResponse,
@@ -41,56 +42,64 @@ function toSafeHttps(url: unknown): string {
 }
 
 export async function handleGifs(req: Request, env: Env): Promise<Response> {
-  if (req.method !== "GET") {
-    return jsonResponse({ error: "Method not allowed" }, 405);
-  }
-
-  const ctx = await resolveSupabaseContext(req, env);
-  if (!ctx) return unauthorizedResponse();
-
-  const apiKey = (env.GIPHY_API_KEY || "").trim();
-  if (!apiKey) {
-    return jsonResponse(
-      { error: "GIPHY_API_KEY tanımlı değil." },
-      503
-    );
-  }
-
-  const url = new URL(req.url);
-  const query = (url.searchParams.get("q") || "").trim().slice(0, 80);
-
-  const endpoint = query
-    ? "https://api.giphy.com/v1/gifs/search"
-    : "https://api.giphy.com/v1/gifs/trending";
-
-  const params = new URLSearchParams({
-    api_key: apiKey,
-    limit: "18",
-    rating: "pg-13",
-  });
-  if (query) {
-    params.set("q", query);
-  }
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
-
   try {
-    const res = await fetch(`${endpoint}?${params.toString()}`, {
-      method: "GET",
-      headers: { Accept: "application/json" },
-      signal: controller.signal,
+    if (req.method !== "GET") {
+      return jsonResponse({ error: "Bu istek yöntemi desteklenmiyor." }, 405);
+    }
+
+    const ctx = await resolveSupabaseContext(req, env);
+    if (!ctx) return unauthorizedResponse();
+
+    const apiKey = (env.GIPHY_API_KEY || "").trim();
+    if (!apiKey) {
+      return jsonResponse(
+        { error: "GIPHY_API_KEY tanımlı değil." },
+        503
+      );
+    }
+
+    const url = new URL(req.url);
+    const query = (url.searchParams.get("q") || "").trim().slice(0, 80);
+
+    const endpoint = query
+      ? "https://api.giphy.com/v1/gifs/search"
+      : "https://api.giphy.com/v1/gifs/trending";
+
+    const params = new URLSearchParams({
+      api_key: apiKey,
+      limit: "18",
+      rating: "pg-13",
     });
-    clearTimeout(timer);
+    if (query) {
+      params.set("q", query);
+    }
+
+    const res = await fetchWithTimeout(
+      `${endpoint}?${params.toString()}`,
+      {
+        method: "GET",
+        headers: { Accept: "application/json" },
+      },
+      8000
+    );
 
     if (!res.ok) {
       return jsonResponse(
-        { error: `GIPHY upstream error (${res.status})` },
+        { error: "GIF servisine şu an ulaşılamıyor. Birazdan tekrar dene." },
         502
       );
     }
 
-    const payload = (await res.json()) as GiphyApiResponse;
+    let payload: GiphyApiResponse;
+    try {
+      payload = (await res.json()) as GiphyApiResponse;
+    } catch {
+      return jsonResponse(
+        { error: "GIF'ler yüklenemedi. Lütfen tekrar dene." },
+        502
+      );
+    }
+
     const rawList = Array.isArray(payload?.data) ? payload.data : [];
 
     const gifs: GifResultItem[] = [];
@@ -117,12 +126,15 @@ export async function handleGifs(req: Request, env: Env): Promise<Response> {
       });
     }
 
-    return jsonResponse({ gifs });
+    return jsonResponse({ gifs }, 200, { "cache-control": "private, max-age=60" });
   } catch (err) {
-    clearTimeout(timer);
     const isAbort = err instanceof Error && err.name === "AbortError";
     return jsonResponse(
-      { error: isAbort ? "GIPHY request timed out." : "Could not load GIFs." },
+      {
+        error: isAbort
+          ? "GIF araması zaman aşımına uğradı. Lütfen tekrar dene."
+          : "GIF'ler yüklenemedi. Lütfen tekrar dene.",
+      },
       isAbort ? 504 : 502
     );
   }

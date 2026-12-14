@@ -236,6 +236,23 @@ const sortSessions = list => [...list].sort((a, b) =>
   String(b.id).localeCompare(String(a.id))
 );
 
+let sortedSessionsCache = null;
+const bestSetCache = new Map();
+const lastSetsCache = new Map();
+
+function invalidateSessionCaches() {
+  sortedSessionsCache = null;
+  bestSetCache.clear();
+  lastSetsCache.clear();
+}
+
+function getSortedSessions() {
+  if (!sortedSessionsCache) {
+    sortedSessionsCache = sortSessions(sessions);
+  }
+  return sortedSessionsCache;
+}
+
 let sessions = store.get('at2_sessions', null);
 if (sessions === null) {
   const old = store.get('at_sessions', []);
@@ -252,32 +269,25 @@ if (sessions === null) {
 } else {
   sessions = sessions.map(s => ({ ...s, id: String(s.id) }));
 }
+invalidateSessionCaches();
 
 function normalizeWalk(item) {
-  if (!item) return null;
-  let d = '';
-  let rawDist = null;
-  let rawFeel = null;
-  let rawTempo = null;
-  if (typeof item === 'string') {
-    d = item.trim().slice(0, 10);
-  } else if (typeof item === 'object') {
-    const c = item.date || item.walk_date || item.walkDate || '';
-    d = typeof c === 'string' ? c.trim().slice(0, 10) : '';
-    rawDist = item.distance_km !== undefined ? item.distance_km : item.distanceKm;
-    rawFeel = item.feeling;
-    rawTempo = item.tempo;
+  if (window.DataLayer && typeof window.DataLayer.normalizeWalkEntry === 'function') {
+    return window.DataLayer.normalizeWalkEntry(item);
   }
+  if (!item || typeof item !== 'object') {
+    const d = typeof item === 'string' ? item.trim().slice(0, 10) : '';
+    return /^\d{4}-\d{2}-\d{2}$/.test(d) ? { date: d, distance_km: null, feeling: null, tempo: null } : null;
+  }
+  const c = item.date || item.walk_date || item.walkDate || '';
+  const d = typeof c === 'string' ? c.trim().slice(0, 10) : '';
   if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
-  const distNum = num(rawDist);
-  const distance_km = (distNum !== null && distNum >= 0 && distNum <= 999.99)
-    ? Math.round(distNum * 100) / 100
-    : null;
-  const feelStr = typeof rawFeel === 'string' ? rawFeel.trim().toLowerCase() : '';
-  const feeling = (feelStr === 'energized' || feelStr === 'normal' || feelStr === 'tired') ? feelStr : null;
-  const tempoStr = typeof rawTempo === 'string' ? rawTempo.trim().toLowerCase() : '';
-  const tempo = (tempoStr === 'light' || tempoStr === 'moderate' || tempoStr === 'high') ? tempoStr : null;
-  return { date: d, distance_km, feeling, tempo };
+  return {
+    date: d,
+    distance_km: num(item.distance_km !== undefined ? item.distance_km : item.distanceKm),
+    feeling: item.feeling || null,
+    tempo: item.tempo || null
+  };
 }
 
 function normalizeWalkList(arr) {
@@ -362,11 +372,40 @@ if (!store.get('at2_db_migrated', false) && sessions.length) {
   store.set('at2_pending_saves', pendingSaves);
 }
 
+let saveActiveTimer = null;
+let activeSaveDirty = false;
+
 const saveSessions = () => store.set('at2_sessions', sessions);
 const saveWalks = () => store.set('at2_walks', walks);
 const saveAiCache = () => store.set('at2_ai', aiCache);
 const saveProfileLocal = () => store.set('at2_profile', profile);
-const saveActive = () => active ? store.set('at2_active', active) : store.del('at2_active');
+const saveActive = () => {
+  if (saveActiveTimer) {
+    clearTimeout(saveActiveTimer);
+    saveActiveTimer = null;
+  }
+  activeSaveDirty = false;
+  return active ? store.set('at2_active', active) : store.del('at2_active');
+};
+function saveActiveDebounced() {
+  activeSaveDirty = true;
+  clearTimeout(saveActiveTimer);
+  saveActiveTimer = setTimeout(() => {
+    saveActiveTimer = null;
+    activeSaveDirty = false;
+    saveActive();
+  }, 250);
+}
+function flushActiveSave() {
+  if (saveActiveTimer) {
+    clearTimeout(saveActiveTimer);
+    saveActiveTimer = null;
+  }
+  if (activeSaveDirty) {
+    activeSaveDirty = false;
+    saveActive();
+  }
+}
 function saveProgramsLocal() {
   programs = programs.map(p => ({ ...p, isActive: p.id === activeProgramId }));
   store.set('at2_programs', programs);
@@ -377,9 +416,14 @@ function saveProgramsLocal() {
   else store.del('at2_program');
 }
 function resetLocalUserData() {
+  clearTimeout(saveActiveTimer);
+  saveActiveTimer = null;
+  activeSaveDirty = false;
   sessions = [];
+  invalidateSessionCaches();
   walks = [];
   active = null;
+  if (typeof releaseWakeLock === 'function') releaseWakeLock();
   programs = [];
   activeProgramId = null;
   onboarded = false;
@@ -499,7 +543,6 @@ const AI_PROMPT_EXAMPLES = {
 
 const I18N = {
   tr: {
-    appTitle: 'GymBr0',
     tabWorkout: 'Antrenman',
     tabHistory: 'Geçmiş',
     tabGroup: 'Grup',
@@ -524,10 +567,7 @@ const I18N = {
     dbAuth: 'Oturum yenileme gerekli',
     dbOffline: 'Çevrimdışı (yerel önbellek)',
     dbOk: 'Bağlı · Supabase güncel',
-    loginRequired: 'Giriş gerekli',
-    sessionExpired: 'Oturum süresi doldu',
     sessionExpiredReload: 'Oturum süresi doldu, sayfayı yenile.',
-    loginFromProfile: 'Profil sekmesinden giriş yap.',
     aiUpdated: 'Güncelleme: {t}',
     aiSubDefault: 'Geçmiş + yorgunluk analizi',
     aiChecking: 'Geçmişin inceleniyor...',
@@ -537,7 +577,6 @@ const I18N = {
     aiRefresh: 'Yenile',
     aiAnalyze: 'Analiz et',
     aiGuestErr: 'AI analizi için önce Profil sekmesinden giriş yapmalısın.',
-    aiFetchErr: 'Analiz alınamadı.',
     aiGenErr: 'Analiz oluşturulamadı.',
     noRecord: 'Kayıt yok',
     walkSuffix: ' + Yürüyüş/Koşu',
@@ -638,7 +677,6 @@ const I18N = {
     progSavingAlert: 'Program kaydediliyor.',
     progResetConfirm: 'Aktif program varsayılana dönsün mü? (Geçmiş silinmez)',
     athleteFallback: 'Sporcu',
-    netlifyPrivate: 'Netlify Private Oturumu',
     linkedAccount: 'Bağlı hesap',
     logoutBtn: 'Çıkış',
     nameLabel: 'Adın / Takma adın',
@@ -655,9 +693,6 @@ const I18N = {
     profileSaving: 'Profil kaydediliyor...',
     profileSavedSync: 'Profil kaydedildi ve AI koça bağlandı.',
     profileSavedLocal: 'Yerel olarak kaydedildi.',
-    localModeTitle: 'Yerel Mod',
-    localModeDesc: 'Verilerin şimdilik bu cihazda saklanıyor. Bulut hesabı bağlandığında buradan oturum açıp verilerini eşitleyebileceksin.',
-    activateTitle: 'Hesabını Aktifleştir',
     newPwTitle: 'Yeni Şifre Belirle',
     newPwLabel: 'Yeni şifre',
     min6Ph: 'En az 6 karakter',
@@ -675,7 +710,6 @@ const I18N = {
     createAccBtn: 'Hesap oluştur',
     backToLogin: 'Girişe dön',
     forgotPw: 'Şifremi unuttum',
-    oauthWith: '{p} ile devam et',
     aiGenHead: 'Program Oluştur',
     aiGenTitle: 'AI Program Oluşturucu',
     aiGenSub: 'Hedefini yaz ya da elindeki programı yapıştır; AI hemen yapılandırılmış plana çevirsin',
@@ -736,10 +770,7 @@ const I18N = {
     modalSub: 'Yorgunluk seviyen AI koçun hacim ve kilo önerilerini doğrudan etkiler.',
     modalNotePh: 'Kısa not: uyku, ağrı, pump... (isteğe bağlı)',
     backBtn: 'Geri dön',
-    authInviteNotice: 'Daveti tamamlamak için bir şifre belirle.',
     authRecNotice: 'Hesabın için yeni bir şifre belirle.',
-    authEmailChanged: 'E-posta adresin güncellendi.',
-    authConfirmed: 'E-postan doğrulandı, hoş geldin!',
     authConnErr: 'Bağlantı doğrulanamadı.',
     authConfirmSent: 'Onay e-postası gönderildi. Linke tıkladıktan sonra giriş yapabilirsin.',
     authRecSent: 'Şifre sıfırlama bağlantısı e-postana gönderildi.',
@@ -755,7 +786,6 @@ const I18N = {
     authErrNotFound: 'Bu e-posta ile kayıtlı bir hesap bulunamadı.',
     authErrRateLimit: 'Çok fazla deneme yapıldı. Biraz bekleyip tekrar dene.',
     authErrNetwork: 'Sunucuya bağlanılamadı. İnternetini kontrol et.',
-    authCookieErr: 'Giriş tamamlandı ancak oturum çerezi ayarlanamadı. HTTPS üzerinden tekrar dene veya çerez ayarlarını kontrol et.',
     signupOkTitle: 'Kayıt Başarılı',
     signupVerifyTitle: 'E-postanı Doğrula',
     signupOkOnbMsg: 'Hesabın oluşturuldu ve giriş yapıldı! Şimdi ilk antrenman programını seçebilir veya AI ile oluşturabilirsin.',
@@ -826,12 +856,10 @@ const I18N = {
     groupSysAdded: '{name} gruba eklendi',
     groupSysJoined: '{name} gruba katıldı',
     groupSysLeft: '{name} gruptan ayrıldı',
-    groupLiveStatus: 'Canlı',
     groupOnlineCount: '{n} çevrimiçi',
     groupOnlineLabel: 'Çevrimiçi',
     groupOfflineLabel: 'Çevrimdışı',
     groupReconnectingStatus: 'Yeniden bağlanıyor...',
-    groupHistShared: 'Antrenman geçmişi açık',
     memberProfileLoading: 'Üye profili yükleniyor...',
     memberProfileErr: 'Üye profili yüklenemedi.',
     memberHistTitle: 'Antrenman Geçmişi',
@@ -865,7 +893,6 @@ const I18N = {
     close: 'Kapat'
   },
   en: {
-    appTitle: 'GymBr0',
     tabWorkout: 'Workouts',
     tabHistory: 'History',
     tabGroup: 'Group',
@@ -890,10 +917,7 @@ const I18N = {
     dbAuth: 'Session refresh required',
     dbOffline: 'Offline (local cache)',
     dbOk: 'Connected · Supabase synced',
-    loginRequired: 'Sign in required',
-    sessionExpired: 'Session expired',
     sessionExpiredReload: 'Session expired, please reload.',
-    loginFromProfile: 'Sign in from the Profile tab.',
     aiUpdated: 'Updated: {t}',
     aiSubDefault: 'History + fatigue insights',
     aiChecking: 'Analyzing your history...',
@@ -903,7 +927,6 @@ const I18N = {
     aiRefresh: 'Refresh',
     aiAnalyze: 'Analyze',
     aiGuestErr: 'Sign in on the Profile tab before running AI analysis.',
-    aiFetchErr: 'Could not load analysis.',
     aiGenErr: 'Could not generate analysis.',
     noRecord: 'No log',
     walkSuffix: ' + Walk/Run',
@@ -1004,7 +1027,6 @@ const I18N = {
     progSavingAlert: 'Saving program.',
     progResetConfirm: 'Reset the active program to default? (Your history stays intact)',
     athleteFallback: 'Athlete',
-    netlifyPrivate: 'Netlify Private Session',
     linkedAccount: 'Linked account',
     logoutBtn: 'Sign out',
     nameLabel: 'Your name / nickname',
@@ -1021,9 +1043,6 @@ const I18N = {
     profileSaving: 'Saving profile...',
     profileSavedSync: 'Profile saved and linked to AI Coach.',
     profileSavedLocal: 'Saved locally.',
-    localModeTitle: 'Local Mode',
-    localModeDesc: 'Your data is stored on this device for now. Once cloud auth is connected, you can sign up and sync to the cloud here.',
-    activateTitle: 'Activate Your Account',
     newPwTitle: 'Set New Password',
     newPwLabel: 'New password',
     min6Ph: 'At least 6 characters',
@@ -1041,7 +1060,6 @@ const I18N = {
     createAccBtn: 'Create account',
     backToLogin: 'Back to sign in',
     forgotPw: 'Forgot password',
-    oauthWith: 'Continue with {p}',
     aiGenHead: 'Build Program',
     aiGenTitle: 'AI Program Builder',
     aiGenSub: 'Describe your goal or paste your current routine to convert it into a structured plan',
@@ -1102,10 +1120,7 @@ const I18N = {
     modalSub: 'Your fatigue rating directly guides AI Coach volume and load suggestions.',
     modalNotePh: 'Quick note: sleep, soreness, pump... (optional)',
     backBtn: 'Go back',
-    authInviteNotice: 'Set a password to finish accepting your invite.',
     authRecNotice: 'Set a new password for your account.',
-    authEmailChanged: 'Your email address has been updated.',
-    authConfirmed: 'Your email is verified, welcome!',
     authConnErr: 'Could not verify connection.',
     authConfirmSent: 'Confirmation email sent. Click the link in your inbox, then sign in.',
     authRecSent: 'Password reset link sent to your email.',
@@ -1121,7 +1136,6 @@ const I18N = {
     authErrNotFound: 'No account found with this email address.',
     authErrRateLimit: 'Too many attempts. Wait a moment and try again.',
     authErrNetwork: 'Could not reach the server. Check your internet connection.',
-    authCookieErr: 'Signed in, but session cookie could not be saved. Try reloading over HTTPS.',
     signupOkTitle: 'Account Created',
     signupVerifyTitle: 'Verify Your Email',
     signupOkOnbMsg: 'Your account is ready and you are signed in! Choose a starter program or build one with AI.',
@@ -1192,12 +1206,10 @@ const I18N = {
     groupSysAdded: '{name} was added to the group',
     groupSysJoined: '{name} joined the group',
     groupSysLeft: '{name} left the group',
-    groupLiveStatus: 'Live',
     groupOnlineCount: '{n} online',
     groupOnlineLabel: 'Online',
     groupOfflineLabel: 'Offline',
     groupReconnectingStatus: 'Reconnecting...',
-    groupHistShared: 'Workout history shared',
     memberProfileLoading: 'Loading member profile...',
     memberProfileErr: 'Could not load member profile.',
     memberHistTitle: 'Workout History',
@@ -1287,7 +1299,7 @@ const IC = {
   chevU: '<svg class="ic sm" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg>'
 };
 
-const syncState = { status: 'syncing', msg: '', lastSync: null };
+const syncState = { status: 'syncing', lastSync: null };
 const authState = {
   configured: true,
   authenticated: false,
@@ -1352,6 +1364,8 @@ let groupSubGen = 0;
 let groupSyncPromise = null;
 let groupCatchupPromise = null;
 let lastGroupCatchupAt = 0;
+let lastGroupFullLoadAt = 0;
+let lastGroupPresenceSig = '';
 let groupReconnectTimer = null;
 let groupPinBottomOnOpen = false;
 let groupPinBottomTimer = null;
@@ -1390,6 +1404,7 @@ function syncSessionTimer() {
       clearInterval(sessionTimerId);
       sessionTimerId = null;
     }
+    if (typeof releaseWakeLock === 'function') releaseWakeLock();
     return;
   }
   if (!sessionTimerId) {
@@ -1405,7 +1420,7 @@ function syncSessionTimer() {
   }
 }
 
-function isSetPR(exId, wVal, rVal, best) {
+function isSetPR(wVal, rVal, best) {
   if (!best || !(rVal > 0)) return false;
   const bw = num(best.w) || 0;
   const br = num(best.r) || 0;
@@ -1434,14 +1449,22 @@ function updateGroupBadge() {
 
 function clearGroupState() {
   groupSubGen += 1;
+  gifSearchGen += 1;
   clearTimeout(groupReconnectTimer);
   groupReconnectTimer = null;
+  clearTimeout(groupPinBottomTimer);
+  groupPinBottomTimer = null;
+  groupPinBottomOnOpen = false;
+  clearTimeout(gifSearchTimer);
+  gifSearchTimer = null;
   if (groupUnsub) {
     try { groupUnsub.unsubscribe(); } catch (_) {}
     groupUnsub = null;
   }
   subscribedGroupId = null;
   lastGroupCatchupAt = 0;
+  lastGroupFullLoadAt = 0;
+  lastGroupPresenceSig = '';
   groupState.loaded = false;
   groupState.loading = false;
   groupState.loadingMore = false;
@@ -1514,13 +1537,123 @@ function bindGroupGifScroll() {
   }
 }
 
+function areSetsEqual(a, b) {
+  if (a === b) return true;
+  if (!(a instanceof Set) || !(b instanceof Set) || a.size !== b.size) return false;
+  for (const v of a) {
+    if (!b.has(v)) return false;
+  }
+  return true;
+}
+
+function getGroupPresenceSig() {
+  const ids = groupState.onlineUserIds instanceof Set
+    ? [...groupState.onlineUserIds].sort().join(',')
+    : '';
+  const gid = groupState.group ? String(groupState.group.id) : '';
+  return `${gid}|${groupState.realtimeStatus}|${ids}`;
+}
+
+function patchGroupPresenceUI(opts) {
+  const force = !!(opts && opts.force);
+  const nextSig = getGroupPresenceSig();
+  if (!force && nextSig === lastGroupPresenceSig) return;
+  lastGroupPresenceSig = nextSig;
+
+  if (ui.tab === 'group' && groupState.group && window.GroupChatUI) {
+    const ctx = buildGroupChatCtx();
+    if (typeof window.GroupChatUI.renderGroupHeaderMeta === 'function') {
+      const meta = window.GroupChatUI.renderGroupHeaderMeta(ctx);
+      if (meta) {
+        const subEl = $('#grp-topbar-sub');
+        if (subEl) subEl.innerHTML = meta.subHtml;
+        const dotSlot = $('#grp-info-dot-slot');
+        if (dotSlot) dotSlot.innerHTML = meta.infoDotHtml;
+      }
+    }
+    if (typeof window.GroupChatUI.renderGroupInfoBodyHtml === 'function') {
+      const asideEl = $('.grp-desk-aside');
+      if (asideEl) {
+        const activeEl = document.activeElement;
+        const restoreAsideEmail = activeEl && activeEl.matches && activeEl.matches('[data-grp-add-email]')
+          ? { start: activeEl.selectionStart, end: activeEl.selectionEnd }
+          : null;
+        asideEl.innerHTML = window.GroupChatUI.renderGroupInfoBodyHtml(ctx, { isAside: true });
+        if (restoreAsideEmail) {
+          const nextEmailInp = asideEl.querySelector('[data-grp-add-email]');
+          if (nextEmailInp) {
+            nextEmailInp.focus({ preventScroll: true });
+            if (typeof nextEmailInp.setSelectionRange === 'function' && restoreAsideEmail.start != null) {
+              try { nextEmailInp.setSelectionRange(restoreAsideEmail.start, restoreAsideEmail.end); } catch (_) {}
+            }
+          }
+        }
+      }
+    }
+  }
+  if (ui.groupInfoOpen) renderModal();
+}
+
+function setGifDrawerOpen(open) {
+  const nextOpen = !!open;
+  groupState.gifPickerOpen = nextOpen;
+  if (!nextOpen) {
+    clearTimeout(gifSearchTimer);
+    gifSearchTimer = null;
+  }
+  const composeEl = $('.chat-compose');
+  const gifBtn = $('#chat-gif-btn');
+  if (gifBtn) gifBtn.classList.toggle('active', nextOpen);
+  const existingDrawer = $('#gif-drawer');
+  if (nextOpen) {
+    if (!existingDrawer) {
+      if (composeEl && window.GroupChatUI && typeof window.GroupChatUI.renderGifDrawerHtml === 'function') {
+        composeEl.insertAdjacentHTML('afterbegin', window.GroupChatUI.renderGifDrawerHtml(buildGroupChatCtx()));
+      } else {
+        render();
+        return;
+      }
+    }
+    syncBodyScrollLock();
+    if (!groupState.gifResults.length && !groupState.gifLoading) {
+      loadGifsForDrawer(groupState.gifQuery);
+    }
+    const searchEl = $('#gif-search-input');
+    if (searchEl) searchEl.focus({ preventScroll: true });
+  } else {
+    if (existingDrawer) existingDrawer.remove();
+    syncBodyScrollLock();
+  }
+}
+
 function refreshGroupFeedDOM(opts) {
   const feedEl = $('#chat-feed');
-  if (feedEl && window.GroupChatUI && typeof window.GroupChatUI.renderFeedItemsHtml === 'function') {
-    feedEl.innerHTML = window.GroupChatUI.renderFeedItemsHtml(buildGroupChatCtx());
+  const uiMod = window.GroupChatUI;
+  if (
+    feedEl &&
+    uiMod &&
+    opts &&
+    opts.appendOnly &&
+    Array.isArray(opts.addedItems) &&
+    opts.addedItems.length > 0 &&
+    typeof uiMod.renderFeedItemHtml === 'function'
+  ) {
+    const emptyEl = feedEl.querySelector('.chat-empty');
+    if (emptyEl) emptyEl.remove();
+    const ctx = buildGroupChatCtx();
+    const html = opts.addedItems.map(item => uiMod.renderFeedItemHtml(ctx, item)).join('');
+    feedEl.insertAdjacentHTML('beforeend', html);
     bindGroupGifScroll();
-    if (opts && opts.stickToBottom && typeof window.GroupChatUI.scrollFeedToBottom === 'function') {
-      window.GroupChatUI.scrollFeedToBottom({ instant: !!(opts && opts.instant) });
+    if (opts.stickToBottom && typeof uiMod.scrollFeedToBottom === 'function') {
+      uiMod.scrollFeedToBottom({ instant: !!opts.instant });
+    }
+    return;
+  }
+  if (feedEl && uiMod && typeof uiMod.renderFeedItemsHtml === 'function') {
+    feedEl.innerHTML = uiMod.renderFeedItemsHtml(buildGroupChatCtx());
+    bindGroupGifScroll();
+    if (opts && opts.stickToBottom && typeof uiMod.scrollFeedToBottom === 'function') {
+      uiMod.scrollFeedToBottom({ instant: !!(opts && opts.instant) });
     }
     return;
   }
@@ -1537,8 +1670,10 @@ function mergeFeedItems(rows, opts) {
   const forceBottom = !!(opts && opts.forceBottom);
   const trackUnread = !(opts && opts.trackUnread === false);
   const wasNearBottom = ui.tab === 'group' ? isNearGroupBottom() : false;
+  const hasPrevLast = groupState.feed.length > 0;
+  const prevLastNum = hasPrevLast ? Number(groupState.feed[groupState.feed.length - 1].id) : -Infinity;
   const existingKeys = new Set(groupState.feed.map(x => String(x.id)));
-  let addedCount = 0;
+  const addedItems = [];
   let newUnread = 0;
 
   for (let i = 0; i < arr.length; i++) {
@@ -1547,24 +1682,41 @@ function mergeFeedItems(rows, opts) {
     const key = String(item.id);
     if (existingKeys.has(key)) continue;
     existingKeys.add(key);
-    groupState.feed.push(item);
-    addedCount += 1;
+    addedItems.push(item);
     if (trackUnread && ui.tab !== 'group' && item.user_id && authState.user && item.user_id !== authState.user.id) {
       newUnread += 1;
     }
   }
 
-  if (addedCount > 0) {
-    groupState.feed = sortFeedAscending(groupState.feed);
+  if (addedItems.length > 0) {
+    const sortedAdded = sortFeedAscending(addedItems);
+    const canAppendOnly =
+      (!hasPrevLast || Number.isFinite(prevLastNum)) &&
+      sortedAdded.every(it => {
+        const n = Number(it.id);
+        return Number.isFinite(n) && (!hasPrevLast || n > prevLastNum);
+      });
+
+    if (canAppendOnly) {
+      groupState.feed.push(...sortedAdded);
+    } else {
+      groupState.feed = sortFeedAscending(groupState.feed.concat(sortedAdded));
+    }
+
     if (ui.tab === 'group') {
       const shouldStick = forceBottom || (shouldScroll && wasNearBottom);
-      refreshGroupFeedDOM({ stickToBottom: shouldStick, instant: forceBottom });
+      refreshGroupFeedDOM({
+        appendOnly: canAppendOnly,
+        addedItems: sortedAdded,
+        stickToBottom: shouldStick,
+        instant: forceBottom
+      });
     } else if (newUnread > 0) {
       groupState.unread += newUnread;
       updateGroupBadge();
     }
   }
-  return addedCount;
+  return addedItems.length;
 }
 
 function appendFeedItem(item, shouldScroll) {
@@ -1592,9 +1744,10 @@ function subscribeToActiveGroup(gid) {
     userId: authState.user ? authState.user.id : null,
     onPresenceChange: onlineIds => {
       if (subGen !== groupSubGen || subscribedGroupId !== gid) return;
-      groupState.onlineUserIds = onlineIds instanceof Set ? onlineIds : new Set();
-      if (ui.tab === 'group') render();
-      if (ui.groupInfoOpen) renderModal();
+      const nextSet = onlineIds instanceof Set ? onlineIds : new Set();
+      if (areSetsEqual(groupState.onlineUserIds, nextSet)) return;
+      groupState.onlineUserIds = nextSet;
+      patchGroupPresenceUI();
     },
     onFeedInsert: row => {
       if (subGen !== groupSubGen) return;
@@ -1604,8 +1757,20 @@ function subscribeToActiveGroup(gid) {
       if (subGen !== groupSubGen) return;
       if (!oldRow || oldRow.id == null) return;
       const k = String(oldRow.id);
+      const prevLen = groupState.feed.length;
       groupState.feed = groupState.feed.filter(x => String(x.id) !== k);
-      if (ui.tab === 'group') render();
+      if (ui.tab === 'group' && groupState.feed.length !== prevLen) {
+        const feedEl = $('#chat-feed');
+        if (feedEl) {
+          const node = feedEl.querySelector(`[data-feed-id="${CSS.escape(k)}"]`);
+          if (node) node.remove();
+          if (groupState.feed.length === 0 && !feedEl.querySelector('.chat-empty')) {
+            feedEl.insertAdjacentHTML('beforeend', `<div class="bcard chat-empty">${tr('groupFeedEmpty')}</div>`);
+          }
+        } else {
+          render();
+        }
+      }
     },
     onMemberChange: () => {
       if (subGen !== groupSubGen) return;
@@ -1617,14 +1782,15 @@ function subscribeToActiveGroup(gid) {
         clearTimeout(groupReconnectTimer);
         groupReconnectTimer = null;
         groupState.realtimeStatus = 'live';
-        if (ui.tab === 'group') render();
-        catchUpGroupFeed({ includeMembers: true, force: true });
+        patchGroupPresenceUI();
+        if (Date.now() - lastGroupFullLoadAt >= 5000) {
+          catchUpGroupFeed({ includeMembers: true, force: true });
+        }
       } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
         if (!authState.authenticated || !groupState.group || groupState.group.id !== gid) return;
         groupState.realtimeStatus = 'reconnecting';
         groupState.onlineUserIds = new Set();
-        if (ui.tab === 'group') render();
-        if (ui.groupInfoOpen) renderModal();
+        patchGroupPresenceUI();
         clearTimeout(groupReconnectTimer);
         groupReconnectTimer = setTimeout(() => {
           groupReconnectTimer = null;
@@ -1649,7 +1815,7 @@ async function catchUpGroupFeed(opts) {
     try { await groupSyncPromise; } catch (_) {}
     if (!groupState.group) return;
   }
-  if (!force && Date.now() - lastGroupCatchupAt < 2000) return;
+  if (!force && Date.now() - lastGroupCatchupAt < 3000) return;
   if (groupCatchupPromise) return groupCatchupPromise;
 
   const targetGroupId = groupState.group.id;
@@ -1683,8 +1849,7 @@ async function catchUpGroupFeed(opts) {
         : 0;
 
       if (metaChanged && added === 0) {
-        if (ui.tab === 'group') render();
-        if (ui.groupInfoOpen) renderModal();
+        patchGroupPresenceUI({ force: true });
       }
     } catch (err) {
       console.error('catchUpGroupFeed error:', err);
@@ -1711,6 +1876,7 @@ async function loadGroupData(opts) {
     try {
       const prevGid = groupState.group ? groupState.group.id : null;
       const res = await window.DataLayer.fetchMyGroup(authState.user.id);
+      lastGroupFullLoadAt = Date.now();
       const nextGid = res.group ? res.group.id : null;
 
       groupState.group = res.group || null;
@@ -1851,31 +2017,38 @@ function nextDayId() {
   const days = currentProgram().days;
   if (!days.length) return 'd1';
   if (!sessions.length) return days[0].id;
-  const last = sortSessions(sessions)[0];
+  const last = getSortedSessions()[0];
   const idx = days.findIndex(d => d.id === last.dayId);
   if (idx < 0) return days[0].id;
   return days[(idx + 1) % days.length].id;
 }
 function lastSets(dayId, exId) {
-  const sorted = sortSessions(sessions);
+  const cacheKey = dayId + '::' + exId;
+  if (lastSetsCache.has(cacheKey)) return lastSetsCache.get(cacheKey);
+  const sorted = getSortedSessions();
   let found = sorted.find(s => s.dayId === dayId && s.sets[exId] && s.sets[exId].length);
   if (!found) found = sorted.find(s => s.sets[exId] && s.sets[exId].length);
-  return found ? found.sets[exId] : null;
+  const res = found ? found.sets[exId] : null;
+  lastSetsCache.set(cacheKey, res);
+  return res;
 }
 function bestSet(exId) {
+  if (bestSetCache.has(exId)) return bestSetCache.get(exId);
   let best = null;
   let bestScore = -1;
-  sessions.forEach(s => {
-    const arr = s.sets && s.sets[exId];
-    if (!arr) return;
-    arr.forEach(x => {
+  for (let i = 0; i < sessions.length; i++) {
+    const arr = sessions[i].sets && sessions[i].sets[exId];
+    if (!arr) continue;
+    for (let j = 0; j < arr.length; j++) {
+      const x = arr[j];
       const r = num(x.r);
-      if (!r) return;
+      if (!r) continue;
       const w = num(x.w) || 0;
       const score = w > 0 ? w * r : r;
       if (score > bestScore) { bestScore = score; best = { w: x.w, r: x.r }; }
-    });
-  });
+    }
+  }
+  bestSetCache.set(exId, best);
   return best;
 }
 function findDayInAllPrograms(dayId, programId) {
@@ -1999,6 +2172,8 @@ async function initAuth() {
     }
 
     sb.onAuthChange((event, session) => {
+      const prevUserId = authState.user && authState.user.id ? authState.user.id : null;
+      const wasAuthenticated = authState.authenticated;
       const nextUser = session && session.user ? mapSbUser(session.user) : null;
       authState.user = nextUser;
       authState.authenticated = !!nextUser;
@@ -2022,6 +2197,10 @@ async function initAuth() {
       if (event === 'SIGNED_IN' && !authState.busy) {
         if (window.location.hash && (window.location.hash.includes('access_token=') || window.location.hash.includes('type='))) {
           history.replaceState(null, '', window.location.pathname + window.location.search);
+        }
+        const sameUser = Boolean(wasAuthenticated && prevUserId && nextUser && nextUser.id === prevUserId);
+        if (sameUser && pendingCount() === 0 && syncState.lastSync && (Date.now() - syncState.lastSync) < 15000) {
+          return;
         }
         syncWithDb();
       }
@@ -2128,15 +2307,6 @@ function removeWalkEntry(dateStr) {
   syncWithDb();
 }
 
-function toggleWalk(dateStr) {
-  const exists = findWalk(dateStr);
-  if (exists) {
-    removeWalkEntry(dateStr);
-  } else {
-    openWalkModal(dateStr);
-  }
-}
-
 /* ================= AI KOÇ ANALİZİ ================= */
 function formatAiBodyHTML(text) {
   return String(text || '')
@@ -2234,7 +2404,7 @@ function calendarCardHTML() {
   const prefix = y + '-' + pad(m + 1) + '-';
 
   const byDate = new Map();
-  sortSessions(sessions).forEach(s => {
+  getSortedSessions().forEach(s => {
     const list = byDate.get(s.date) || [];
     list.push(s);
     byDate.set(s.date, list);
@@ -2534,6 +2704,7 @@ async function _runSyncWithDb() {
       if (saveSet.has(String(s.id)) && !delSet.has(String(s.id))) mergedMap.set(String(s.id), s);
     });
     sessions = sortSessions([...mergedMap.values()]);
+    invalidateSessionCaches();
     saveSessions();
 
     const prevTempoByDate = new Map(walks.filter(w => w && w.tempo).map(w => [w.date, w.tempo]));
@@ -2585,7 +2756,6 @@ async function _runSyncWithDb() {
     if (!dayById(ui.dayId)) ui.dayId = (currentProgram().days[0] && currentProgram().days[0].id) || 'd1';
 
     syncState.status = 'ok';
-    syncState.msg = '';
     syncState.lastSync = Date.now();
 
     if ((ui.tab === 'workout' && ui.inSession) || ui.tab === 'settings' || ui.editingProgram || ui.finishModal || ui.noticeModal || ui.groupInfoOpen || aiLoading) {
@@ -2602,7 +2772,6 @@ async function _runSyncWithDb() {
   } catch (err) {
     if (err && (err.status === 401 || err.code === 'AUTH')) syncState.status = 'auth';
     else syncState.status = 'offline';
-    syncState.msg = err ? err.message : '';
     updateSyncUI();
   }
 }
@@ -2721,6 +2890,7 @@ function startWorkout() {
 }
 
 function openFinishModal() {
+  flushActiveSave();
   const day = dayById(active.dayId) || currentProgram().days[0];
   let anyReps = false;
   day.exercises.forEach(ex => {
@@ -2767,6 +2937,7 @@ function buildWorkoutSummaryPayload(s, day) {
 
 function commitFinishWorkout() {
   if (!ui.finishModal || !ui.finishModal.fatigue) return;
+  flushActiveSave();
   const day = dayById(active.dayId) || currentProgram().days[0];
   const out = {};
   day.exercises.forEach(ex => {
@@ -2794,10 +2965,12 @@ function commitFinishWorkout() {
   const summaryPayload = shouldShare ? buildWorkoutSummaryPayload(s, day) : null;
 
   sessions = sortSessions([...sessions, s]);
+  invalidateSessionCaches();
   saveSessions();
   pendingSaves.push(id);
   saveQueue();
   active = null; ui.inSession = false; ui.finishModal = null; saveActive();
+  releaseWakeLock();
   userPickedDay = false;
   ui.dayId = nextDayId(); ui.tab = 'history'; ui.open = id;
   renderModal();
@@ -2830,7 +3003,7 @@ function exerciseCard(ex) {
   cur.forEach((c, i) => {
     const p = prev && (prev[i] || prev[prev.length - 1]);
     const done = !!num(c.r);
-    const pr = isSetPR(ex.id, num(c.w) || 0, num(c.r) || 0, best);
+    const pr = isSetPR(num(c.w) || 0, num(c.r) || 0, best);
     rows += `<div class="set ${done ? 'done' : ''}${pr ? ' is-pr' : ''}" data-i="${i}">
       <span class="n">${i + 1}</span>
       <input class="w" inputmode="decimal" placeholder="kg" value="${esc(c.w)}" aria-label="kg">
@@ -2900,7 +3073,7 @@ function renderOnboarding() {
 
 function getPendingSorenessSession() {
   if (!sessions.length) return null;
-  const last = sortSessions(sessions)[0];
+  const last = getSortedSessions()[0];
   if (!last || last.sorenessLoggedAt) return null;
   const tsRaw = last.createdAt || (last.date ? `${last.date}T12:00:00` : null);
   if (!tsRaw) return null;
@@ -2951,6 +3124,7 @@ async function saveSorenessCheckin(muscles) {
 
   sess.soreMuscles = list;
   sess.sorenessLoggedAt = loggedAt;
+  invalidateSessionCaches();
   saveSessions();
 
   if (authState.authenticated && authState.user && window.DataLayer) {
@@ -3012,7 +3186,7 @@ function renderWorkout() {
     const backBtn = `<button type="button" class="circle-btn" id="back-home" aria-label="${tr('backAria')}" title="${tr('backBtnTitle')}">${IC.back}</button>`;
     return `<div class="sess-sticky-head">` +
       topbar(esc(day.name), `${esc(day.focus || progObj.name)} · <span class="sess-timer" id="sess-timer">${formatElapsed(active.startedAt)}</span>`, { leftBtn: backBtn }) +
-      `<div class="vol-card">
+      `<div class="vol-card" data-total-sets="${totalSets}">
         <div class="vol-fill" id="a-fill" style="width:${pct}%"></div>
         <div class="vol-left">
           <div class="vol-title">${tr('workoutVol')}</div>
@@ -3131,7 +3305,7 @@ function renderWorkout() {
 
 /* ================= GEÇMİŞ ================= */
 function renderHistory() {
-  const list = sortSessions(sessions);
+  const list = getSortedSessions();
   const vol30 = volumeSince(30);
   const calHtml = calendarCardHTML();
   const statsRow = `<div class="bento-2">
@@ -3141,7 +3315,7 @@ function renderHistory() {
       <div class="bcard-sub">${tr('walkDaysSub', { n: walks.length })}</div>
     </div>
     <div class="bcard">
-      <div class="stat-num accent">${fmtNum(vol30)}<small>kg</small></div>
+      <div class="stat-num">${fmtNum(vol30)}<small>kg</small></div>
       <div class="bcard-title">${tr('totalVol')}</div>
       <div class="bcard-sub">${tr('last30Days')}</div>
     </div>
@@ -3149,7 +3323,7 @@ function renderHistory() {
 
   if (!list.length && !walks.length) {
     return topbar(tr('tabHistory')) +
-      `<div class="desk-split desk-history-grid">
+      `<div class="desk-split">
         <div class="desk-col-side">${calHtml}${statsRow}</div>
         <div class="desk-col-main"><div class="bcard"><div class="empty">${tr('noHistory')}</div></div></div>
       </div>`;
@@ -3174,7 +3348,7 @@ function renderHistory() {
     if (entry.kind === 'walk') {
       const w = entry.walk;
       const wTag = formatWalkTag(w);
-      return `<div class="hist-item" data-walk-date="${esc(w.date)}">
+      return `<div class="hist-item">
         <div class="hist-top">
           <div class="hist-badge walk-badge">${IC.walk}</div>
           <div class="hist-meta">
@@ -3227,7 +3401,7 @@ function renderHistory() {
   }).join('');
 
   return topbar(tr('tabHistory')) +
-    `<div class="desk-split desk-history-grid">
+    `<div class="desk-split">
       <div class="desk-col-side">${calHtml}${statsRow}</div>
       <div class="desk-col-main"><div class="sec-head"><h2>${tr('recordsTitle')}</h2><span>Supabase</span></div>${items}</div>
     </div>`;
@@ -3281,7 +3455,7 @@ async function loadGifsForDrawer(query) {
 function renderSettings() {
   const cur = currentProgramObj();
   return topbar(tr('tabSettings')) + `
-    <div class="desk-split desk-settings-grid">
+    <div class="desk-split">
       <div class="desk-col-side">
         <div class="sec-head" style="margin-top:4px"><h2>${tr('langHead')}</h2><span>${lang.toUpperCase()}</span></div>
         <div class="bcard">
@@ -3582,7 +3756,7 @@ function renderProfile() {
   }).join('');
 
   return topbar(tr('tabProfile')) +
-    `<div class="desk-split desk-profile-grid">
+    `<div class="desk-split">
       <div class="desk-col-side">${renderAccountCard()}</div>
       <div class="desk-col-main">
         <div class="sec-head"><h2>${tr('myProgs', { n: programs.length })}</h2><button type="button" class="ghost" id="new-prog">${IC.plus}${tr('newBtn')}</button></div>
@@ -3715,9 +3889,7 @@ if (typeof MutationObserver === 'function') {
     syncBodyScrollLock();
   });
   const mRootEl = $('#modal-root');
-  const vEl = $('#view');
-  if (mRootEl) scrollLockObserver.observe(mRootEl, { childList: true, subtree: true });
-  if (vEl) scrollLockObserver.observe(vEl, { childList: true, subtree: true });
+  if (mRootEl) scrollLockObserver.observe(mRootEl, { childList: true });
 }
 
 /* ================= BİTİRME YORGUNLUK MODALI ================= */
@@ -3916,6 +4088,7 @@ function render() {
   updateGroupNavLabel();
   updateGroupBadge();
   if (ui.tab === 'group' && groupState.group) {
+    lastGroupPresenceSig = getGroupPresenceSig();
     bindGroupGifScroll();
   }
   if (!scrollLockState.locked) {
@@ -4023,11 +4196,15 @@ if (sidebarSyncBtn) {
   };
 }
 document.querySelectorAll('#tabs button[data-tab]').forEach(b => b.onclick = () => {
+  flushActiveSave();
   const nextTab = b.dataset.tab;
   if (nextTab === 'workout' && ui.tab === 'workout' && ui.inSession) {
     ui.inSession = false;
   }
   ui.tab = nextTab;
+  if (!active || !ui.inSession || ui.tab !== 'workout') {
+    releaseWakeLock();
+  }
   if (ui.tab === 'group') {
     groupState.unread = 0;
     pinGroupBottomBriefly();
@@ -4042,7 +4219,11 @@ document.querySelectorAll('#tabs button[data-tab]').forEach(b => b.onclick = () 
   } else {
     window.scrollTo(0, 0);
   }
-  if (ui.tab === 'history') syncWithDb();
+  if (ui.tab === 'history') {
+    if (pendingCount() > 0 || !syncState.lastSync || (Date.now() - syncState.lastSync) > 30000) {
+      syncWithDb();
+    }
+  }
 });
 
 view.addEventListener('input', e => {
@@ -4055,10 +4236,14 @@ view.addEventListener('input', e => {
     const i = +row.dataset.i;
     arr[i][t.classList.contains('w') ? 'w' : 'r'] = t.value.trim().replace(',', '.');
     row.classList.toggle('done', !!num(arr[i].r));
-    row.classList.toggle('is-pr', isSetPR(card.dataset.ex, num(arr[i].w) || 0, num(arr[i].r) || 0, bestSet(card.dataset.ex)));
-    saveActive();
-    const day = dayById(active.dayId) || currentProgram().days[0];
-    const totalSets = day.exercises.reduce((sum, ex) => sum + ex.sets, 0);
+    row.classList.toggle('is-pr', isSetPR(num(arr[i].w) || 0, num(arr[i].r) || 0, bestSet(card.dataset.ex)));
+    saveActiveDebounced();
+    const volCard = $('.vol-card[data-total-sets]');
+    let totalSets = volCard ? Number(volCard.dataset.totalSets) : NaN;
+    if (!Number.isFinite(totalSets)) {
+      const day = dayById(active.dayId) || currentProgram().days[0];
+      totalSets = day.exercises.reduce((sum, ex) => sum + ex.sets, 0);
+    }
     const st = sessionStats({ sets: active.sets });
     const pct = totalSets ? Math.min(100, Math.round((st.sets / totalSets) * 100)) : 0;
     const setsEl = $('#s-sets'), volEl = $('#s-vol'), fillEl = $('#a-fill');
@@ -4112,6 +4297,10 @@ view.addEventListener('input', e => {
 
 view.addEventListener('change', e => {
   const t = e.target;
+  if (ui.tab === 'workout' && active && ui.inSession && (t.classList.contains('w') || t.classList.contains('r'))) {
+    flushActiveSave();
+    return;
+  }
   if (t.id === 'prof-share-hist') {
     const lbl = t.closest('.privacy-toggle');
     if (lbl) lbl.classList.toggle('checked', !!t.checked);
@@ -4122,6 +4311,13 @@ view.addEventListener('change', e => {
     if (ui.editingProgram.days[di] && ui.editingProgram.days[di].exercises[ei]) {
       ui.editingProgram.days[di].exercises[ei].type = t.value === 'compound' ? 'compound' : 'iso';
     }
+  }
+});
+
+view.addEventListener('focusout', e => {
+  const t = e.target;
+  if (ui.tab === 'workout' && active && ui.inSession && t && (t.classList.contains('w') || t.classList.contains('r'))) {
+    flushActiveSave();
   }
 });
 
@@ -4261,14 +4457,18 @@ view.addEventListener('click', async e => {
       openProgramEditor(null);
       return;
     }
-    if (t.id === 'back-home') { ui.inSession = false; render(); window.scrollTo(0, 0); return; }
+    if (t.id === 'back-home') { flushActiveSave(); ui.inSession = false; releaseWakeLock(); render(); window.scrollTo(0, 0); return; }
     if (t.id === 'resume-active' && active) { ui.inSession = true; render(); window.scrollTo(0, 0); keepAwake(); return; }
     const soreChip = t.closest('[data-sore-muscle]');
     if (soreChip) {
       const mKey = soreChip.dataset.soreMuscle;
-      if (ui.soreness.selected.has(mKey)) ui.soreness.selected.delete(mKey);
+      const isSel = ui.soreness.selected.has(mKey);
+      if (isSel) ui.soreness.selected.delete(mKey);
       else ui.soreness.selected.add(mKey);
-      render();
+      soreChip.classList.toggle('selected', !isSel);
+      soreChip.setAttribute('aria-pressed', !isSel ? 'true' : 'false');
+      const saveBtn = $('#sore-save');
+      if (saveBtn) saveBtn.disabled = ui.soreness.saving || ui.soreness.selected.size === 0;
       return;
     }
     if (t.id === 'sore-save') { saveSorenessCheckin([...ui.soreness.selected]); return; }
@@ -4276,12 +4476,40 @@ view.addEventListener('click', async e => {
     const dayBtn = t.closest('[data-day]');
     if (dayBtn) { userPickedDay = true; ui.dayId = dayBtn.dataset.day; render(); return; }
     const toggleExBtn = t.closest('[data-toggle-day-ex]');
-    if (toggleExBtn) { ui.dayExercisesOpen = !ui.dayExercisesOpen; render(); return; }
+    if (toggleExBtn) {
+      ui.dayExercisesOpen = !ui.dayExercisesOpen;
+      toggleExBtn.setAttribute('aria-expanded', ui.dayExercisesOpen ? 'true' : 'false');
+      const chev = toggleExBtn.querySelector('.mob-ex-chev');
+      if (chev) chev.innerHTML = ui.dayExercisesOpen ? IC.chevU : IC.chevD;
+      const sec = toggleExBtn.closest('.mob-ex-section');
+      if (sec) {
+        const bodyEl = sec.querySelector('.mob-ex-body');
+        if (ui.dayExercisesOpen) {
+          if (!bodyEl) {
+            const selected = dayById(ui.dayId) || (currentProgram().days && currentProgram().days[0]);
+            const preview = selected && Array.isArray(selected.exercises)
+              ? selected.exercises.map(ex =>
+                  `<div class="ex-row"><span class="ex-row-name">${esc(ex.name)}</span><span class="ex-row-meta">${ex.sets} × ${esc(ex.reps)}</span></div>`
+                ).join('')
+              : '';
+            sec.insertAdjacentHTML('beforeend', `<div class="mob-ex-body">${preview}</div>`);
+          } else {
+            bodyEl.classList.remove('hidden');
+          }
+        } else if (bodyEl) {
+          bodyEl.remove();
+        }
+        return;
+      }
+      render();
+      return;
+    }
     if (t.id === 'start') return startWorkout();
     if (t.id === 'finish') return openFinishModal();
     if (t.id === 'cancel') {
       if (confirm(tr('cancelConfirm'))) {
-        active = null; ui.inSession = false; saveActive(); render(); window.scrollTo(0, 0);
+        flushActiveSave();
+        active = null; ui.inSession = false; saveActive(); releaseWakeLock(); render(); window.scrollTo(0, 0);
       }
       return;
     }
@@ -4322,8 +4550,6 @@ view.addEventListener('click', async e => {
       if (confirm(tr('walkRemoveConfirm'))) removeWalkEntry(delWalkBtn.dataset.delwalk);
       return;
     }
-    const tw = t.closest('[data-togglewalk]');
-    if (tw) { toggleWalk(tw.dataset.togglewalk); return; }
     const openHist = t.closest('[data-openhist]');
     if (openHist) {
       ui.open = openHist.dataset.openhist;
@@ -4340,6 +4566,7 @@ view.addEventListener('click', async e => {
     if (del && confirm(tr('delSessConfirm'))) {
       const key = del.dataset.key;
       sessions = sessions.filter(s => String(s.id) !== key);
+      invalidateSessionCaches();
       saveSessions();
       pendingSaves = pendingSaves.filter(x => String(x) !== key);
       if (!pendingDeletes.includes(key)) pendingDeletes.push(key);
@@ -4398,7 +4625,8 @@ view.addEventListener('click', async e => {
       groupPinBottomTimer = null;
       groupPinBottomOnOpen = false;
       groupState.loadingMore = true;
-      render();
+      const loadMoreBtn = $('#grp-load-more');
+      if (loadMoreBtn) loadMoreBtn.disabled = true;
       try {
         const res = await window.DataLayer.fetchOlderFeed(groupState.group.id, oldest.id, 40);
         const existingIds = new Set(groupState.feed.map(x => String(x.id)));
@@ -4409,7 +4637,24 @@ view.addEventListener('click', async e => {
         console.error('fetchOlderFeed error:', err);
       } finally {
         groupState.loadingMore = false;
-        render();
+        const feedEl = $('#chat-feed');
+        if (ui.tab === 'group' && feedEl && window.GroupChatUI && typeof window.GroupChatUI.renderFeedItemsHtml === 'function') {
+          const docEl = document.documentElement;
+          const prevScrollHeight = Math.max(docEl ? docEl.scrollHeight : 0, document.body ? document.body.scrollHeight : 0);
+          const prevFeedScrollHeight = feedEl.scrollHeight;
+          const prevFeedScrollTop = feedEl.scrollTop;
+          feedEl.innerHTML = window.GroupChatUI.renderFeedItemsHtml(buildGroupChatCtx());
+          bindGroupGifScroll();
+          const newScrollHeight = Math.max(docEl ? docEl.scrollHeight : 0, document.body ? document.body.scrollHeight : 0);
+          const delta = newScrollHeight - prevScrollHeight;
+          if (delta > 0) window.scrollBy(0, delta);
+          if (feedEl.scrollHeight > feedEl.clientHeight) {
+            const feedDelta = feedEl.scrollHeight - prevFeedScrollHeight;
+            if (feedDelta > 0) feedEl.scrollTop = prevFeedScrollTop + feedDelta;
+          }
+        } else {
+          render();
+        }
       }
       return;
     }
@@ -4418,24 +4663,26 @@ view.addEventListener('click', async e => {
       const cid = String(wToggle.dataset.wcardToggle);
       if (ui.expandedWcards.has(cid)) ui.expandedWcards.delete(cid);
       else ui.expandedWcards.add(cid);
+      const item = groupState.feed.find(x => String(x.id) === cid);
+      const feedEl = $('#chat-feed');
+      const existingEl = feedEl && feedEl.querySelector(`[data-feed-id="${CSS.escape(cid)}"]`);
+      if (item && existingEl && window.GroupChatUI && typeof window.GroupChatUI.renderFeedItemHtml === 'function') {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = window.GroupChatUI.renderFeedItemHtml(buildGroupChatCtx(), item);
+        if (tmp.firstElementChild) {
+          existingEl.replaceWith(tmp.firstElementChild);
+          return;
+        }
+      }
       render();
       return;
     }
     if (t.id === 'chat-gif-btn' && groupState.group) {
-      groupState.gifPickerOpen = !groupState.gifPickerOpen;
-      render();
-      if (groupState.gifPickerOpen) {
-        if (!groupState.gifResults.length && !groupState.gifLoading) {
-          loadGifsForDrawer(groupState.gifQuery);
-        }
-        const searchEl = $('#gif-search-input');
-        if (searchEl) searchEl.focus({ preventScroll: true });
-      }
+      setGifDrawerOpen(!groupState.gifPickerOpen);
       return;
     }
     if (t.id === 'gif-picker-close') {
-      groupState.gifPickerOpen = false;
-      render();
+      setGifDrawerOpen(false);
       return;
     }
     const gifTile = t.closest('[data-gif-idx]');
@@ -4444,9 +4691,10 @@ view.addEventListener('click', async e => {
       const chosen = groupState.gifResults[idx];
       if (!chosen) return;
       pinGroupBottomBriefly();
-      groupState.gifPickerOpen = false;
+      setGifDrawerOpen(false);
       groupState.sending = true;
-      render();
+      const sendBtn = $('#chat-send');
+      if (sendBtn) sendBtn.disabled = true;
       try {
         const senderName = profile.displayName || authState.user.name || authState.user.email || tr('groupMemberFallback');
         const inserted = await window.DataLayer.sendGifToGroup(
@@ -4460,15 +4708,16 @@ view.addEventListener('click', async e => {
         showToast((err && err.message) || tr('groupSendGifErr'));
       } finally {
         groupState.sending = false;
-        render();
+        const curSendBtn = $('#chat-send');
+        if (curSendBtn) curSendBtn.disabled = false;
+        else if (ui.tab === 'group') render();
         if (window.GroupChatUI) window.GroupChatUI.scrollFeedToBottom({ instant: true });
       }
       return;
     }
     if (t.id === 'chat-prog-btn' && groupState.group) {
-      groupState.gifPickerOpen = false;
+      setGifDrawerOpen(false);
       ui.shareProgramModal = true;
-      render();
       renderModal();
       return;
     }
@@ -4560,6 +4809,7 @@ view.addEventListener('click', async e => {
         const map = new Map(sessions.map(s => [String(s.id), s]));
         imported.forEach(s => { map.set(s.id, s); if (!pendingSaves.includes(s.id)) pendingSaves.push(s.id); });
         sessions = sortSessions([...map.values()]);
+        invalidateSessionCaches();
         if (Array.isArray(d.walks)) {
           const wMap = new Map(walks.map(w => [w.date, w]));
           d.walks.forEach(item => {
@@ -5062,10 +5312,12 @@ modalRoot.addEventListener('click', async e => {
       const progId = String(shareBtn.dataset.shareProgId);
       const progObj = programs.find(p => String(p.id) === progId);
       if (!progObj || !progObj.program) return;
+      pinGroupBottomBriefly();
       ui.shareProgramModal = false;
       groupState.sending = true;
       renderModal();
-      render();
+      const sendBtn = $('#chat-send');
+      if (sendBtn) sendBtn.disabled = true;
       try {
         const senderName = profile.displayName || authState.user.name || authState.user.email || tr('groupMemberFallback');
         const snapshot = {
@@ -5084,7 +5336,9 @@ modalRoot.addEventListener('click', async e => {
         showToast((err && err.message) || tr('groupSendErr'));
       } finally {
         groupState.sending = false;
-        render();
+        const curSendBtn = $('#chat-send');
+        if (curSendBtn) curSendBtn.disabled = false;
+        else if (ui.tab === 'group') render();
         if (window.GroupChatUI) window.GroupChatUI.scrollFeedToBottom({ instant: true });
       }
       return;
@@ -5146,11 +5400,46 @@ modalRoot.addEventListener('click', async e => {
 });
 
 /* ================= EKRAN UYUMASIN + OTO SENKRON + SW ================= */
+let wakeLockSentinel = null;
+let wakeLockPending = false;
+
+function releaseWakeLock() {
+  const sentinel = wakeLockSentinel;
+  wakeLockSentinel = null;
+  if (sentinel && typeof sentinel.release === 'function') {
+    sentinel.release().catch(() => {});
+  }
+}
+
 async function keepAwake() {
-  try { if ('wakeLock' in navigator && document.visibilityState === 'visible' && active && ui.inSession) await navigator.wakeLock.request('screen'); } catch (e) {}
+  if (!('wakeLock' in navigator) || document.visibilityState !== 'visible' || !active || !ui.inSession || ui.tab !== 'workout') {
+    releaseWakeLock();
+    return;
+  }
+  if (wakeLockSentinel || wakeLockPending) return;
+  wakeLockPending = true;
+  try {
+    const sentinel = await navigator.wakeLock.request('screen');
+    if (!active || !ui.inSession || ui.tab !== 'workout' || document.visibilityState !== 'visible') {
+      if (sentinel && typeof sentinel.release === 'function') sentinel.release().catch(() => {});
+      return;
+    }
+    wakeLockSentinel = sentinel;
+    if (sentinel && typeof sentinel.addEventListener === 'function') {
+      sentinel.addEventListener('release', () => {
+        if (wakeLockSentinel === sentinel) wakeLockSentinel = null;
+      }, { once: true });
+    }
+  } catch (_e) {
+    // ignore wakeLock errors
+  } finally {
+    wakeLockPending = false;
+  }
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {
+    flushActiveSave();
+    releaseWakeLock();
     if (groupUnsub && typeof groupUnsub.untrack === 'function') groupUnsub.untrack();
     return;
   }
@@ -5173,6 +5462,7 @@ window.addEventListener('pageshow', () => {
   if (authState.authenticated) catchUpGroupFeed({ includeMembers: true });
 });
 window.addEventListener('pagehide', () => {
+  flushActiveSave();
   if (groupUnsub && typeof groupUnsub.untrack === 'function') groupUnsub.untrack();
 });
 window.addEventListener('beforeunload', () => {

@@ -27,8 +27,6 @@ export interface WorkoutProgram {
 
 export interface SupabaseUserInfo {
   id: string;
-  email: string;
-  name: string;
 }
 
 export interface SupabaseRestClient {
@@ -49,14 +47,42 @@ export interface SupabaseRequestContext {
   user: SupabaseUserInfo;
 }
 
-export function jsonResponse(data: unknown, status = 200): Response {
+export function jsonResponse(
+  data: unknown,
+  status = 200,
+  extraHeaders?: Record<string, string>
+): Response {
+  const headers = new Headers({
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+  });
+  if (extraHeaders) {
+    for (const [key, value] of Object.entries(extraHeaders)) {
+      headers.set(key, value);
+    }
+  }
   return new Response(JSON.stringify(data), {
     status,
-    headers: {
-      "content-type": "application/json; charset=utf-8",
-      "cache-control": "no-store",
-    },
+    headers,
   });
+}
+
+export async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = 10_000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {
+      ...init,
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export function unauthorizedResponse(msg = "Oturum gerekli."): Response {
@@ -216,7 +242,7 @@ function createSupabaseRestClient(
           headers.Prefer = "count=exact";
         }
         const url = `${cleanBase}/rest/v1/${encodeURIComponent(table)}${query ? `?${query}` : ""}`;
-        const res = await fetch(url, { method: "GET", headers });
+        const res = await fetchWithTimeout(url, { method: "GET", headers }, 10_000);
         if (!res.ok) {
           const text = await res.text().catch(() => "");
           return {
@@ -250,16 +276,20 @@ function createSupabaseRestClient(
     ): Promise<{ error: Error | null }> {
       try {
         const url = `${cleanBase}/rest/v1/${encodeURIComponent(table)}?on_conflict=${encodeURIComponent(onConflict)}`;
-        const res = await fetch(url, {
-          method: "POST",
-          headers: {
-            apikey: anonKey,
-            Authorization: `Bearer ${token}`,
-            "Content-Type": "application/json",
-            Prefer: "resolution=merge-duplicates,return=minimal",
+        const res = await fetchWithTimeout(
+          url,
+          {
+            method: "POST",
+            headers: {
+              apikey: anonKey,
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+              Prefer: "resolution=merge-duplicates,return=minimal",
+            },
+            body: JSON.stringify(row),
           },
-          body: JSON.stringify(row),
-        });
+          10_000
+        );
         if (!res.ok) {
           const text = await res.text().catch(() => "");
           return {
@@ -278,10 +308,6 @@ function createSupabaseRestClient(
 
 interface SupabaseAuthUserPayload {
   id?: string;
-  email?: string;
-  user_metadata?: {
-    full_name?: unknown;
-  };
 }
 
 export async function resolveSupabaseContext(
@@ -296,32 +322,26 @@ export async function resolveSupabaseContext(
   if (!token) return null;
 
   try {
-    const res = await fetch(`${supabaseUrl}/auth/v1/user`, {
-      method: "GET",
-      headers: {
-        apikey: supabaseAnonKey,
-        Authorization: `Bearer ${token}`,
+    const res = await fetchWithTimeout(
+      `${supabaseUrl}/auth/v1/user`,
+      {
+        method: "GET",
+        headers: {
+          apikey: supabaseAnonKey,
+          Authorization: `Bearer ${token}`,
+        },
       },
-    });
+      8000
+    );
     if (!res.ok) return null;
 
     const userData = (await res.json()) as SupabaseAuthUserPayload;
-    if (!userData || !userData.id) return null;
-
-    const email = (userData.email || "").trim().toLowerCase();
-    const metaName =
-      userData.user_metadata && typeof userData.user_metadata.full_name === "string"
-        ? userData.user_metadata.full_name.trim()
-        : "";
-    const emailLocal = email ? email.split("@")[0] : "";
-    const name = metaName || emailLocal || "Sporcu";
+    if (!userData || typeof userData.id !== "string" || !userData.id) return null;
 
     return {
       supabase: createSupabaseRestClient(supabaseUrl, supabaseAnonKey, token),
       user: {
         id: userData.id,
-        email,
-        name,
       },
     };
   } catch {

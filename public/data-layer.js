@@ -932,9 +932,23 @@ window.DataLayer = (function () {
     return data;
   }
 
+  const GIF_CACHE_TTL_MS = 5 * 60 * 1000;
+  const GIF_CACHE_MAX_ENTRIES = 20;
+  const gifSearchCache = new Map();
+
   async function sendGifToGroup(groupId, userId, senderName, gifPayload) {
     const client = getClient();
     const p = gifPayload && typeof gifPayload === 'object' ? gifPayload : {};
+    const payload = {
+      gif_url: p.gif_url || '',
+      preview_url: p.preview_url || p.gif_url || '',
+      title: p.title || 'GIF',
+    };
+    const w = Number(p.width);
+    const h = Number(p.height);
+    if (Number.isInteger(w) && w > 0) payload.width = w;
+    if (Number.isInteger(h) && h > 0) payload.height = h;
+
     const { data, error } = await client
       .from('group_feed_items')
       .insert({
@@ -943,11 +957,7 @@ window.DataLayer = (function () {
         sender_name: senderName || 'User',
         item_type: 'gif',
         body: null,
-        payload: {
-          gif_url: p.gif_url || '',
-          preview_url: p.preview_url || p.gif_url || '',
-          title: p.title || 'GIF',
-        },
+        payload: payload,
       })
       .select()
       .single();
@@ -979,6 +989,15 @@ window.DataLayer = (function () {
   async function searchGifs(query) {
     const token = await getAccessToken();
     const q = typeof query === 'string' ? query.trim() : '';
+    const cacheKey = q.toLowerCase();
+    const cached = gifSearchCache.get(cacheKey);
+    if (cached && (Date.now() - cached.ts) < GIF_CACHE_TTL_MS) {
+      gifSearchCache.delete(cacheKey);
+      gifSearchCache.set(cacheKey, cached);
+      return cached.gifs;
+    }
+    if (cached) gifSearchCache.delete(cacheKey);
+
     const url = apiUrl('/api/gifs' + (q ? '?q=' + encodeURIComponent(q) : ''));
     const res = await fetch(url, {
       method: 'GET',
@@ -992,7 +1011,13 @@ window.DataLayer = (function () {
       throw await buildApiError(res, 'GIF search failed (' + res.status + ')');
     }
     const data = await res.json();
-    return Array.isArray(data && data.gifs) ? data.gifs : [];
+    const gifs = Array.isArray(data && data.gifs) ? data.gifs : [];
+    if (gifSearchCache.size >= GIF_CACHE_MAX_ENTRIES) {
+      const oldestKey = gifSearchCache.keys().next().value;
+      if (oldestKey !== undefined) gifSearchCache.delete(oldestKey);
+    }
+    gifSearchCache.set(cacheKey, { gifs: gifs, ts: Date.now() });
+    return gifs;
   }
 
   function subscribeGroup(groupId, handlers) {
@@ -1009,13 +1034,36 @@ window.DataLayer = (function () {
 
     let disposed = false;
     let isSubscribed = false;
+    let isTracked = false;
+    let lastTrackAt = 0;
     const presenceKey = opts.userId ? String(opts.userId) : '';
+    const channelName = 'group:' + groupId;
+    const realtimeTopic = 'realtime:' + channelName;
+
+    if (typeof client.getChannels === 'function') {
+      try {
+        const existing = client.getChannels() || [];
+        for (let i = 0; i < existing.length; i++) {
+          const ch = existing[i];
+          const topic = ch && (ch.topic || ch.subTopic);
+          if (topic === realtimeTopic || topic === channelName) {
+            if (typeof client.removeChannel === 'function') {
+              Promise.resolve(client.removeChannel(ch)).catch(function () {});
+            } else if (typeof ch.unsubscribe === 'function') {
+              Promise.resolve(ch.unsubscribe()).catch(function () {});
+            }
+          }
+        }
+      } catch (_e) {
+        // ignore channel cleanup errors
+      }
+    }
 
     const channelOpts = presenceKey
       ? { config: { presence: { key: presenceKey } } }
       : undefined;
 
-    const channel = client.channel('group:' + groupId, channelOpts);
+    const channel = client.channel(channelName, channelOpts);
 
     function extractOnlineIds() {
       const ids = new Set();
@@ -1045,19 +1093,27 @@ window.DataLayer = (function () {
     function trackPresence() {
       if (disposed || !isSubscribed || !presenceKey || typeof channel.track !== 'function') return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (isTracked && (now - lastTrackAt) < 2000) return;
+      isTracked = true;
+      lastTrackAt = now;
       try {
         Promise.resolve(
           channel.track({
             user_id: presenceKey,
             online_at: new Date().toISOString(),
           })
-        ).catch(function () {});
+        ).catch(function () {
+          isTracked = false;
+        });
       } catch (_e) {
-        // ignore track errors
+        isTracked = false;
       }
     }
 
     function untrackPresence() {
+      isTracked = false;
+      lastTrackAt = 0;
       if (!channel || typeof channel.untrack !== 'function') return;
       try {
         Promise.resolve(channel.untrack()).catch(function () {});
@@ -1105,6 +1161,8 @@ window.DataLayer = (function () {
         isSubscribed = status === 'SUBSCRIBED';
         if (isSubscribed) {
           trackPresence();
+        } else {
+          isTracked = false;
         }
         if (typeof opts.onStatusChange === 'function') {
           opts.onStatusChange(status, err);

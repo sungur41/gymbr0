@@ -33,6 +33,37 @@ window.GroupChatUI = (function () {
     return typeof url === 'string' && /^https:\/\//i.test(url.trim());
   }
 
+  function getFeedIdAttr(esc, item) {
+    return item && item.id != null ? ' data-feed-id="' + esc(String(item.id)) + '"' : '';
+  }
+
+  function parsePositiveInt(val) {
+    const num = Number(val);
+    if (!Number.isFinite(num) || num <= 0) return null;
+    const rounded = Math.round(num);
+    return rounded > 0 ? rounded : null;
+  }
+
+  function buildGifDimensions(payload) {
+    const w = parsePositiveInt(payload && payload.width);
+    const h = parsePositiveInt(payload && payload.height);
+    if (!w || !h) return { wrapStyleAttr: '', imgDimAttrs: '' };
+    const ratio = w / h;
+    let arW = w;
+    let arH = h;
+    if (ratio < 0.75) {
+      arW = 3;
+      arH = 4;
+    } else if (ratio > 2.2) {
+      arW = 11;
+      arH = 5;
+    }
+    return {
+      wrapStyleAttr: ' style="aspect-ratio:' + arW + ' / ' + arH + '"',
+      imgDimAttrs: ' width="' + w + '" height="' + h + '"'
+    };
+  }
+
   function isWcardExpanded(ui, id) {
     if (!ui || !ui.expandedWcards || !id) return false;
     if (typeof ui.expandedWcards.has === 'function') return ui.expandedWcards.has(id);
@@ -153,14 +184,8 @@ window.GroupChatUI = (function () {
         '</button>'
       : '<div class="wcard-author-static">' + authorCore + '</div>';
 
-    const senderHtml = !mine
-      ? (itemUserId
-          ? '<button type="button" class="chat-sender chat-sender-btn" data-member-profile="' + esc(String(itemUserId)) + '">' + esc(senderName) + '</button>'
-          : '<div class="chat-sender">' + esc(senderName) + '</div>')
-      : '';
-
     return (
-      '<article class="chat-wcard' + (mine ? ' mine' : '') + '">' +
+      '<article class="chat-wcard' + (mine ? ' mine' : '') + '"' + getFeedIdAttr(esc, item) + '>' +
         '<div class="wcard-head">' +
           authorHtml +
           fatBadge +
@@ -188,6 +213,7 @@ window.GroupChatUI = (function () {
     const rawUrl = payload.gif_url || payload.preview_url || '';
     const safeUrl = isSafeHttpsUrl(rawUrl) ? rawUrl.trim() : '';
     const title = payload.title || 'GIF';
+    const dims = buildGifDimensions(payload);
 
     const senderHtml = !mine
       ? (itemUserId
@@ -196,11 +222,11 @@ window.GroupChatUI = (function () {
       : '';
 
     const mediaHtml = safeUrl
-      ? '<div class="chat-gif-wrap"><img class="chat-gif-img" src="' + esc(safeUrl) + '" alt="' + esc(title) + '" loading="lazy" decoding="async"></div>'
+      ? '<div class="chat-gif-wrap"' + dims.wrapStyleAttr + '><img class="chat-gif-img" src="' + esc(safeUrl) + '" alt="' + esc(title) + '"' + dims.imgDimAttrs + ' loading="lazy" decoding="async"></div>'
       : '<div class="chat-bubble">GIF</div>';
 
     return (
-      '<div class="chat-msg' + (mine ? ' mine' : '') + '">' +
+      '<div class="chat-msg' + (mine ? ' mine' : '') + '"' + getFeedIdAttr(esc, item) + '>' +
         senderHtml +
         mediaHtml +
         (timeStr ? '<div class="chat-time">' + esc(timeStr) + '</div>' : '') +
@@ -262,7 +288,7 @@ window.GroupChatUI = (function () {
 
     const copyBtnHtml = !mine && itemId && days.length > 0
       ? '<div class="pcard-actions">' +
-          '<button type="button" class="btn sm ' + (isCopied ? 'sec pcard-added' : 'pcard-add') + '" data-copy-shared-prog="' + esc(itemId) + '"' + (isCopied ? ' disabled' : '') + '>' +
+          '<button type="button" class="btn sm' + (isCopied ? ' sec pcard-added' : '') + '" data-copy-shared-prog="' + esc(itemId) + '"' + (isCopied ? ' disabled' : '') + '>' +
             esc(isCopied ? t(ctx, 'groupAddProgDone', 'Eklendi ✓', 'Added ✓') : t(ctx, 'groupAddProgBtn', 'Programlarıma Ekle', 'Add to My Programs')) +
           '</button>' +
         '</div>'
@@ -288,7 +314,7 @@ window.GroupChatUI = (function () {
       : bodyInnerHtml;
 
     return (
-      '<article class="chat-pcard' + (mine ? ' mine' : '') + '">' +
+      '<article class="chat-pcard' + (mine ? ' mine' : '') + '"' + getFeedIdAttr(esc, item) + '>' +
         '<div class="wcard-head">' +
           authorHtml +
           daysBadge +
@@ -364,7 +390,7 @@ window.GroupChatUI = (function () {
       : '';
 
     return (
-      '<article class="chat-wcard' + (mine ? ' mine' : '') + '">' +
+      '<article class="chat-wcard' + (mine ? ' mine' : '') + '"' + getFeedIdAttr(esc, item) + '>' +
         '<div class="wcard-head">' +
           authorHtml +
           feelBadge +
@@ -385,9 +411,10 @@ window.GroupChatUI = (function () {
     const timeStr = formatTime(item.created_at || item.createdAt);
     const itemUserId = item.user_id || item.userId || null;
     const mine = Boolean(currentUserId && itemUserId && itemUserId === currentUserId);
+    const feedIdAttr = getFeedIdAttr(esc, item);
 
     if (kind === 'system') {
-      return '<div class="chat-sys">' + formatSystemText(ctx, item, payload, senderName) + '</div>';
+      return '<div class="chat-sys"' + feedIdAttr + '>' + formatSystemText(ctx, item, payload, senderName) + '</div>';
     }
 
     if (kind === 'workout_summary') {
@@ -413,12 +440,61 @@ window.GroupChatUI = (function () {
       : '';
 
     return (
-      '<div class="chat-msg' + (mine ? ' mine' : '') + '">' +
+      '<div class="chat-msg' + (mine ? ' mine' : '') + '"' + feedIdAttr + '>' +
         senderHtml +
         '<div class="chat-bubble">' + esc(item.body || item.text || '') + '</div>' +
         (timeStr ? '<div class="chat-time">' + esc(timeStr) + '</div>' : '') +
       '</div>'
     );
+  }
+
+  function renderFeedItemHtml(ctx, item) {
+    if (!item) return '';
+    const auth = (ctx && ctx.authState) || {};
+    const currentUserId = (auth.user && auth.user.id) || null;
+    return renderFeedItem(ctx, item, currentUserId);
+  }
+
+  function renderGroupHeaderMeta(ctx) {
+    const esc = ctx.esc;
+    const tr = ctx.tr;
+    const auth = (ctx && ctx.authState) || {};
+    const g = (ctx && ctx.groupState) || {};
+    const members = Array.isArray(g.members) ? g.members : [];
+    const currentUserId = (auth.user && auth.user.id) || null;
+    const onlineSet = g.onlineUserIds instanceof Set ? g.onlineUserIds : new Set();
+
+    let onlineCount = 0;
+    let otherOnlineCount = 0;
+    members.forEach(function (m) {
+      const uid = m && (m.user_id || m.userId) ? String(m.user_id || m.userId) : '';
+      if (uid && onlineSet.has(uid)) {
+        onlineCount += 1;
+        if (!currentUserId || uid !== String(currentUserId)) otherOnlineCount += 1;
+      }
+    });
+
+    const infoDotHtml = g.realtimeStatus === 'reconnecting'
+      ? '<span class="sdot" style="background:#f5c43a"></span>'
+      : (otherOnlineCount > 0 ? '<span class="sdot" style="background:var(--lime)"></span>' : '');
+
+    let subHtml = esc(tr('groupMembersCount', { n: members.length }));
+    if (g.realtimeStatus === 'reconnecting') {
+      subHtml += ' · <span class="grp-rt-reconn">' + esc(t(ctx, 'groupReconnectingStatus', 'Bağlanıyor...', 'Reconnecting...')) + '</span>';
+    } else {
+      const onlineText = esc(t(ctx, 'groupOnlineCount', '{n} çevrimiçi', '{n} online', { n: onlineCount }));
+      subHtml += ' · <span class="' + (onlineCount > 0 ? 'grp-rt-live' : 'grp-rt-off') + '">' +
+        (onlineCount > 0 ? '<span class="grp-online-dot" aria-hidden="true"></span>' : '') +
+        onlineText +
+      '</span>';
+    }
+
+    return {
+      subHtml: subHtml,
+      infoDotHtml: infoDotHtml,
+      onlineCount: onlineCount,
+      otherOnlineCount: otherOnlineCount
+    };
   }
 
   function renderGroupTab(ctx) {
@@ -479,10 +555,6 @@ window.GroupChatUI = (function () {
     }
 
     // Case D: Single-stream Clash Royale style group chat
-    const members = Array.isArray(g.members) ? g.members : [];
-    const feed = Array.isArray(g.feed) ? g.feed : [];
-    const currentUserId = auth.user && auth.user.id ? auth.user.id : null;
-
     const infoSvg =
       '<svg class="ic" viewBox="0 0 24 24">' +
         '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>' +
@@ -491,24 +563,11 @@ window.GroupChatUI = (function () {
         '<path d="M16 3.13a4 4 0 0 1 0 7.75"/>' +
       '</svg>';
 
-    const onlineSet = g.onlineUserIds instanceof Set ? g.onlineUserIds : new Set();
-    let onlineCount = 0;
-    let otherOnlineCount = 0;
-    members.forEach(function (m) {
-      const uid = m && (m.user_id || m.userId) ? String(m.user_id || m.userId) : '';
-      if (uid && onlineSet.has(uid)) {
-        onlineCount += 1;
-        if (!currentUserId || uid !== String(currentUserId)) otherOnlineCount += 1;
-      }
-    });
-
-    const infoDotHtml = g.realtimeStatus === 'reconnecting'
-      ? '<span class="sdot" style="background:#f5c43a"></span>'
-      : (otherOnlineCount > 0 ? '<span class="sdot" style="background:var(--lime)"></span>' : '');
+    const meta = renderGroupHeaderMeta(ctx);
     const infoBtn =
       '<button type="button" class="circle-btn" id="grp-info-open" aria-label="' + esc(tr('groupInfoBtn')) + '" title="' + esc(tr('groupInfoBtn')) + '">' +
         infoSvg +
-        infoDotHtml +
+        '<span id="grp-info-dot-slot">' + meta.infoDotHtml + '</span>' +
       '</button>';
 
     const groupNameStr = g.group.name || tr('tabGroup');
@@ -518,16 +577,7 @@ window.GroupChatUI = (function () {
         '<span class="grp-title-chev" aria-hidden="true">›</span>' +
       '</button>';
 
-    let subHtml = esc(tr('groupMembersCount', { n: members.length }));
-    if (g.realtimeStatus === 'reconnecting') {
-      subHtml += ' · <span class="grp-rt-reconn">' + esc(t(ctx, 'groupReconnectingStatus', 'Bağlanıyor...', 'Reconnecting...')) + '</span>';
-    } else {
-      const onlineText = esc(t(ctx, 'groupOnlineCount', '{n} çevrimiçi', '{n} online', { n: onlineCount }));
-      subHtml += ' · <span class="' + (onlineCount > 0 ? 'grp-rt-live' : 'grp-rt-off') + '">' +
-        (onlineCount > 0 ? '<span class="grp-online-dot" aria-hidden="true"></span>' : '') +
-        onlineText +
-      '</span>';
-    }
+    const topbarSub = '<span id="grp-topbar-sub">' + meta.subHtml + '</span>';
 
     const feedInner = renderFeedItemsHtml(ctx);
 
@@ -538,7 +588,7 @@ window.GroupChatUI = (function () {
     const asideHtml = renderGroupInfoBodyHtml(ctx, { isAside: true });
 
     return (
-      topbar(titleBtn, subHtml, { rightBtn: infoBtn, className: 'topbar-sticky' }) +
+      topbar(titleBtn, topbarSub, { rightBtn: infoBtn, className: 'topbar-sticky' }) +
       '<div class="grp-desk-layout">' +
         '<div class="grp-desk-main">' +
           '<div class="chat-shell">' +
@@ -585,9 +635,12 @@ window.GroupChatUI = (function () {
         list.map(function (gif, idx) {
           const preview = isSafeHttpsUrl(gif && (gif.preview_url || gif.gif_url)) ? (gif.preview_url || gif.gif_url) : '';
           if (!preview) return '';
+          const w = parsePositiveInt(gif && gif.width);
+          const h = parsePositiveInt(gif && gif.height);
+          const dimAttrs = (w && h) ? ' width="' + w + '" height="' + h + '"' : '';
           return (
             '<button type="button" class="gif-tile" data-gif-idx="' + idx + '" aria-label="' + esc(gif.title || 'GIF') + '">' +
-              '<img src="' + esc(preview) + '" alt="' + esc(gif.title || 'GIF') + '" loading="lazy">' +
+              '<img src="' + esc(preview) + '" alt="' + esc(gif.title || 'GIF') + '"' + dimAttrs + ' loading="lazy" decoding="async">' +
             '</button>'
           );
         }).join('') +
@@ -1121,88 +1174,6 @@ window.GroupChatUI = (function () {
     );
   }
 
-  function renderSharedProgramDetailModal(ctx) {
-    const esc = ctx.esc;
-    const tr = ctx.tr;
-    const IC = ctx.IC || {};
-    const modal = ctx.sharedProgramModal || {};
-    const payload = modal.payload && typeof modal.payload === 'object' ? modal.payload : {};
-    const prog = payload.program_json && typeof payload.program_json === 'object' ? payload.program_json : payload;
-    const progName = payload.name || prog.name || t(ctx, 'newProgDefault', 'Program', 'Program');
-    const progDesc = payload.description || prog.description || '';
-    const days = Array.isArray(prog.days) ? prog.days : [];
-    const totalSets = days.reduce(function (sum, d) {
-      const exs = Array.isArray(d && d.exercises) ? d.exercises : [];
-      return sum + exs.reduce(function (s2, ex) { return s2 + (Number(ex && ex.sets) || 0); }, 0);
-    }, 0);
-
-    const itemId = modal.itemId != null ? String(modal.itemId) : '';
-    const mine = Boolean(modal.mine);
-    const copiedSet = ctx.copiedProgIds;
-    const isCopied = Boolean(copiedSet && typeof copiedSet.has === 'function' && itemId && copiedSet.has(itemId));
-    const closeIcon = IC.close || '<svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>';
-
-    const subParts = [];
-    if (modal.senderName) subParts.push(modal.senderName);
-    subParts.push(tr('daysCount', { n: days.length }));
-    if (totalSets > 0) subParts.push(totalSets + ' ' + tr('setsWord'));
-
-    const daysHtml = days.map(function (d, dIdx) {
-      const dName = (d && d.name) || (ctx.lang === 'en' ? 'Day ' + (dIdx + 1) : (dIdx + 1) + '. Gün');
-      const focus = d && d.focus ? d.focus : '';
-      const exs = Array.isArray(d && d.exercises) ? d.exercises : [];
-      const exHtml = exs.map(function (ex) {
-        const setsVal = ex && ex.sets ? ex.sets : 3;
-        const repsVal = ex && ex.reps ? ex.reps : '8-12';
-        const noteVal = ex && ex.note ? ex.note : '';
-        return (
-          '<div class="pdetail-ex">' +
-            '<div class="pdetail-ex-top">' +
-              '<span class="pdetail-ex-name">' + esc((ex && ex.name) || '') + '</span>' +
-              '<span class="chip">' + esc(setsVal + ' × ' + repsVal) + '</span>' +
-            '</div>' +
-            (noteVal ? '<div class="pdetail-ex-note">' + esc(noteVal) + '</div>' : '') +
-          '</div>'
-        );
-      }).join('');
-
-      return (
-        '<div class="pdetail-day">' +
-          '<div class="pdetail-day-head">' +
-            '<b>' + esc(dName) + '</b>' +
-            (focus ? '<span>' + esc(focus) + '</span>' : '') +
-          '</div>' +
-          exHtml +
-        '</div>'
-      );
-    }).join('');
-
-    const footerHtml = !mine && itemId && days.length > 0
-      ? '<div class="pcard-actions" style="margin-top:14px">' +
-          '<button type="button" class="btn ' + (isCopied ? 'sec pcard-added' : '') + '" data-copy-shared-prog="' + esc(itemId) + '"' + (isCopied ? ' disabled' : '') + '>' +
-            esc(isCopied ? t(ctx, 'groupAddProgDone', 'Eklendi ✓', 'Added ✓') : t(ctx, 'groupAddProgBtn', 'Programlarıma Ekle', 'Add to My Programs')) +
-          '</button>' +
-        '</div>'
-      : '';
-
-    return (
-      '<div class="sheet-bg" id="sheet-bg">' +
-        '<div class="sheet" role="dialog" aria-modal="true" aria-label="' + esc(progName) + '">' +
-          '<div class="sheet-head">' +
-            '<div style="min-width:0;flex:1">' +
-              '<h3>' + esc(progName) + '</h3>' +
-              '<p class="sub">' + esc(subParts.join(' · ')) + '</p>' +
-            '</div>' +
-            '<button type="button" class="circle-btn" id="pdetail-close" aria-label="' + esc(t(ctx, 'close', 'Kapat', 'Close')) + '">' + closeIcon + '</button>' +
-          '</div>' +
-          (progDesc ? '<p class="pdetail-desc">' + esc(progDesc) + '</p>' : '') +
-          daysHtml +
-          footerHtml +
-        '</div>' +
-      '</div>'
-    );
-  }
-
   function renderFeedItemsHtml(ctx) {
     const tr = ctx.tr;
     const auth = ctx.authState || {};
@@ -1281,6 +1252,10 @@ window.GroupChatUI = (function () {
   return {
     renderGroupTab: renderGroupTab,
     renderFeedItemsHtml: renderFeedItemsHtml,
+    renderFeedItemHtml: renderFeedItemHtml,
+    renderGifDrawerHtml: renderGifDrawerHtml,
+    renderGroupHeaderMeta: renderGroupHeaderMeta,
+    renderGroupInfoBodyHtml: renderGroupInfoBodyHtml,
     renderGroupInfoModal: renderGroupInfoModal,
     renderMemberProfileModal: renderMemberProfileModal,
     renderShareProgramModal: renderShareProgramModal,

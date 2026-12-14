@@ -124,22 +124,40 @@ interface ProfileRow {
 }
 
 export async function handleGenerateProgram(req: Request, env: Env): Promise<Response> {
+  if (req.method !== "POST") {
+    return jsonResponse({ error: "Bu istek yöntemi desteklenmiyor." }, 405);
+  }
+
   const ctx = await resolveSupabaseContext(req, env);
   if (!ctx) return unauthorizedResponse();
 
   const { supabase, user } = ctx;
   const uid = encodeURIComponent(user.id);
   let isEn = false;
+  let cooldownMarked = false;
 
   try {
-    if (req.method !== "POST") {
-      return jsonResponse({ error: "Method not allowed" }, 405);
+    let rawParsed: unknown;
+    try {
+      rawParsed = await req.json();
+    } catch {
+      return jsonResponse(
+        { error: "Geçersiz istek gövdesi. Lütfen geçerli bir JSON gönder." },
+        400
+      );
     }
 
-    const body = (await req.json().catch(() => ({}))) as {
-      prompt?: string;
-      goalText?: string;
-      lang?: string;
+    if (!rawParsed || typeof rawParsed !== "object" || Array.isArray(rawParsed)) {
+      return jsonResponse(
+        { error: "Geçersiz istek gövdesi. Lütfen geçerli bir JSON gönder." },
+        400
+      );
+    }
+
+    const body = rawParsed as {
+      prompt?: unknown;
+      goalText?: unknown;
+      lang?: unknown;
     };
     isEn = body.lang === "en";
 
@@ -173,6 +191,7 @@ export async function handleGenerateProgram(req: Request, env: Env): Promise<Res
         429
       );
     }
+    cooldownMarked = true;
 
     const { data: profileRows, error: profErr } = await supabase.select<ProfileRow>(
       "profiles",
@@ -182,8 +201,8 @@ export async function handleGenerateProgram(req: Request, env: Env): Promise<Res
     const profileRow = profileRows[0] ?? null;
 
     const goalText =
-      (typeof body.goalText === "string" ? body.goalText.trim() : "") ||
-      profileRow?.goal_text?.trim() ||
+      (typeof body.goalText === "string" ? body.goalText.trim().slice(0, 1000) : "") ||
+      profileRow?.goal_text?.trim().slice(0, 1000) ||
       "";
 
     const heightCm = Number(profileRow?.height_cm);
@@ -218,6 +237,7 @@ export async function handleGenerateProgram(req: Request, env: Env): Promise<Res
     try {
       parsed = extractJson(rawText);
     } catch {
+      userCooldowns.delete(user.id);
       return jsonResponse(
         {
           error: isEn
@@ -230,6 +250,7 @@ export async function handleGenerateProgram(req: Request, env: Env): Promise<Res
 
     const sanitized = sanitizeProgram(parsed);
     if (!sanitized) {
+      userCooldowns.delete(user.id);
       return jsonResponse(
         {
           error: isEn
@@ -242,7 +263,9 @@ export async function handleGenerateProgram(req: Request, env: Env): Promise<Res
 
     return jsonResponse({ program: sanitized, model });
   } catch (err) {
-    console.error("generate-program error:", err);
+    if (cooldownMarked) {
+      userCooldowns.delete(user.id);
+    }
     if (err instanceof GeminiError) {
       const friendly = toUserFriendlyError(err, isEn);
       return jsonResponse({ error: friendly.message }, friendly.status);

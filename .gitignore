@@ -9,3 +9,5 @@ Thumbs.db
 *.log
 *.tmp
 *.bak
+*.pem
+*.key

@@ -2,15 +2,31 @@ import type { Env } from "../types";
 import { jsonResponse } from "../lib/supabase-server";
 
 export function handleConfig(req: Request, env: Env): Response {
-  if (req.method !== "GET") {
-    return jsonResponse({ error: "Method not allowed" }, 405);
+  try {
+    if (req.method !== "GET") {
+      return jsonResponse({ error: "Bu istek yöntemi desteklenmiyor." }, 405);
+    }
+
+    const supabaseUrl = (env.SUPABASE_URL || "").trim();
+    const supabaseAnonKey = (env.SUPABASE_ANON_KEY || "").trim();
+
+    if (!supabaseUrl || !supabaseAnonKey) {
+      return jsonResponse(
+        { supabaseUrl: "", supabaseAnonKey: "" },
+        200,
+        { "cache-control": "no-store" }
+      );
+    }
+
+    return jsonResponse(
+      { supabaseUrl, supabaseAnonKey },
+      200,
+      { "cache-control": "public, max-age=300, stale-while-revalidate=600" }
+    );
+  } catch {
+    return jsonResponse(
+      { error: "Yapılandırma bilgisi okunamadı." },
+      500
+    );
   }
-
-  const supabaseUrl = (env.SUPABASE_URL || "").trim();
-  const supabaseAnonKey = (env.SUPABASE_ANON_KEY || "").trim();
-
-  return jsonResponse({
-    supabaseUrl,
-    supabaseAnonKey,
-  });
 }

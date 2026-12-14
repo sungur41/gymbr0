@@ -20,22 +20,32 @@ export default {
       }
 
       let response: Response;
-      switch (url.pathname) {
-        case "/api/config":
-          response = handleConfig(request, env);
-          break;
-        case "/api/analyze":
-          response = await handleAnalyze(request, env, ctx);
-          break;
-        case "/api/generate-program":
-          response = await handleGenerateProgram(request, env);
-          break;
-        case "/api/gifs":
-          response = await handleGifs(request, env);
-          break;
-        default:
-          response = jsonResponse({ error: "Not found" }, 404);
-          break;
+      try {
+        switch (url.pathname) {
+          case "/api/config":
+            response = handleConfig(request, env);
+            break;
+          case "/api/analyze":
+            response = await handleAnalyze(request, env, ctx);
+            break;
+          case "/api/generate-program":
+            response = await handleGenerateProgram(request, env);
+            break;
+          case "/api/gifs":
+            response = await handleGifs(request, env);
+            break;
+          default:
+            response = jsonResponse(
+              { error: "İstenen API uç noktası bulunamadı." },
+              404
+            );
+            break;
+        }
+      } catch {
+        response = jsonResponse(
+          { error: "Sunucu tarafında beklenmeyen bir hata oluştu." },
+          500
+        );
       }
 
       return withCors(request, response);
