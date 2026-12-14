@@ -1225,7 +1225,16 @@ window.GroupChatUI = (function () {
     const run = function () {
       const feed = document.getElementById('chat-feed');
       if (!feed) return;
-      feed.scrollTop = feed.scrollHeight;
+      if (feed.scrollHeight > feed.clientHeight + 4) {
+        if (instant) {
+          feed.scrollTop = feed.scrollHeight;
+        } else if (typeof feed.scrollTo === 'function') {
+          feed.scrollTo({ top: feed.scrollHeight, behavior: 'smooth' });
+        } else {
+          feed.scrollTop = feed.scrollHeight;
+        }
+        return;
+      }
       const docH = document.documentElement ? document.documentElement.scrollHeight : 0;
       const bodyH = document.body ? document.body.scrollHeight : 0;
       const maxH = Math.max(docH, bodyH);
@@ -1264,7 +1273,11 @@ window.GroupChatUI = (function () {
         if (typeof isAtBottomFn === 'function' && !isAtBottomFn()) return;
         const snap = function () {
           const curFeed = document.getElementById('chat-feed');
-          if (curFeed) curFeed.scrollTop = curFeed.scrollHeight;
+          if (!curFeed) return;
+          if (curFeed.scrollHeight > curFeed.clientHeight + 4) {
+            curFeed.scrollTop = curFeed.scrollHeight;
+            return;
+          }
           const docH = document.documentElement ? document.documentElement.scrollHeight : 0;
           const bodyH = document.body ? document.body.scrollHeight : 0;
           const targetTop = Math.max(0, Math.max(docH, bodyH) - window.innerHeight);

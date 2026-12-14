@@ -1502,6 +1502,10 @@ function buildGroupChatCtx() {
 
 function isNearGroupBottom() {
   if (groupPinBottomOnOpen) return true;
+  const feed = $('#chat-feed');
+  if (feed && feed.scrollHeight > feed.clientHeight + 20) {
+    return (feed.scrollTop + feed.clientHeight) >= (feed.scrollHeight - 140);
+  }
   const docH = document.documentElement ? document.documentElement.scrollHeight : 0;
   const bodyH = document.body ? document.body.scrollHeight : 0;
   const maxH = Math.max(docH, bodyH);
@@ -2693,7 +2697,7 @@ function startWorkout() {
   if (active) {
     if (active.dayId === targetDay.id && (!active.programId || active.programId === progObj.id)) {
       ui.inSession = true;
-      render(); window.scrollTo(0, 0); keepAwake();
+      render(); scrollAppToTop(); keepAwake();
       return;
     }
     const curDay = dayById(active.dayId);
@@ -2717,7 +2721,7 @@ function startWorkout() {
   });
   active = { dayId: targetDay.id, programId: progObj.id, date: todayISO(), startedAt: Date.now(), sets };
   ui.inSession = true;
-  saveActive(); render(); window.scrollTo(0, 0); keepAwake();
+  saveActive(); render(); scrollAppToTop(); keepAwake();
 }
 
 function openFinishModal() {
@@ -2801,7 +2805,7 @@ function commitFinishWorkout() {
   userPickedDay = false;
   ui.dayId = nextDayId(); ui.tab = 'history'; ui.open = id;
   renderModal();
-  render(); window.scrollTo(0, 0);
+  render(); scrollAppToTop();
 
   syncWithDb({ force: true }).then(async () => {
     if (shouldShare && summaryPayload && groupState.group && authState.user && window.DataLayer) {
@@ -3348,7 +3352,7 @@ function openProgramEditor(progObj) {
     };
   }
   render();
-  window.scrollTo(0, 0);
+  scrollAppToTop();
 }
 
 function renderProgramEditor() {
@@ -3785,8 +3789,17 @@ function renderModal() {
 
 /* ================= RENDER ROOT ================= */
 const view = $('#view');
+function scrollAppToTop() {
+  window.scrollTo(0, 0);
+  const sc = view && view.querySelector('.view-scroll');
+  if (sc) sc.scrollTop = 0;
+}
 function render() {
   const y = window.scrollY;
+  const prevViewScroll = view.querySelector('.view-scroll');
+  const prevViewScrollTop = prevViewScroll ? prevViewScroll.scrollTop : 0;
+  const prevFeedEl = $('#chat-feed');
+  const prevFeedScrollTop = prevFeedEl ? prevFeedEl.scrollTop : 0;
   const activeEl = document.activeElement;
   const restoreChatInput = activeEl && activeEl.id === 'chat-input'
     ? { start: activeEl.selectionStart, end: activeEl.selectionEnd }
@@ -3800,6 +3813,20 @@ function render() {
     settings: renderSettings,
     profile: renderProfile
   })[ui.tab]();
+
+  const sc = document.createElement('div');
+  const isChatScreen = !!(ui.tab === 'group' && groupState.group && view.querySelector('#chat-feed'));
+  sc.className = isChatScreen ? 'view-scroll view-scroll-chat' : 'view-scroll';
+  const firstEl = view.firstElementChild;
+  const hasStickyHead = !!(firstEl && (firstEl.classList.contains('topbar') || firstEl.classList.contains('sess-sticky-head')));
+  let node = hasStickyHead ? firstEl.nextSibling : view.firstChild;
+  while (node) {
+    const next = node.nextSibling;
+    sc.appendChild(node);
+    node = next;
+  }
+  view.appendChild(sc);
+
   const navLabels = {
     workout: tr('tabWorkout'),
     history: tr('tabHistory'),
@@ -3822,12 +3849,12 @@ function render() {
     bindGroupGifScroll();
   }
   if (ui.tab === 'group' && groupState.group && groupPinBottomOnOpen) {
-    const docH = document.documentElement ? document.documentElement.scrollHeight : 0;
-    const bodyH = document.body ? document.body.scrollHeight : 0;
-    window.scrollTo(0, Math.max(0, Math.max(docH, bodyH) - window.innerHeight));
     if (window.GroupChatUI) window.GroupChatUI.scrollFeedToBottom({ instant: true });
   } else {
     window.scrollTo(0, y);
+    if (sc && !isChatScreen) sc.scrollTop = prevViewScrollTop;
+    const nextFeedEl = $('#chat-feed');
+    if (nextFeedEl && prevFeedScrollTop > 0) nextFeedEl.scrollTop = prevFeedScrollTop;
   }
   if (restoreChatInput) {
     const nextInp = $('#chat-input');
@@ -3941,7 +3968,7 @@ document.querySelectorAll('#tabs button[data-tab]').forEach(b => b.onclick = () 
       else catchUpGroupFeed({ includeMembers: true });
     }
   } else {
-    window.scrollTo(0, 0);
+    scrollAppToTop();
   }
   if (ui.tab === 'history') syncWithDb();
 });
@@ -4082,7 +4109,7 @@ view.addEventListener('click', async e => {
   }
   if (t.id === 'go-profile-login') {
     ui.tab = 'profile';
-    render(); window.scrollTo(0, 0);
+    render(); scrollAppToTop();
     return;
   }
   if (t.id === 'go-onb-ai-login') {
@@ -4090,7 +4117,7 @@ view.addEventListener('click', async e => {
       authState.mode = 'signup';
     }
     ui.tab = 'profile';
-    render(); window.scrollTo(0, 0);
+    render(); scrollAppToTop();
     return;
   }
 
@@ -4125,7 +4152,7 @@ view.addEventListener('click', async e => {
       ui.tab = 'workout';
       showToast(tr('progStartedToast', { name: p.name }));
     }
-    render(); window.scrollTo(0, 0);
+    render(); scrollAppToTop();
     return;
   }
   if (t.id === 'aigen-discard') {
@@ -4154,7 +4181,7 @@ view.addEventListener('click', async e => {
       const p = buildTemplateProgram(tpl);
       addOrSaveProgram(p, true, null);
       showToast(tr('progStartedToast', { name: p.name }));
-      render(); window.scrollTo(0, 0);
+      render(); scrollAppToTop();
       return;
     }
     if (t.id === 'onb-custom') {
@@ -4162,8 +4189,8 @@ view.addEventListener('click', async e => {
       openProgramEditor(null);
       return;
     }
-    if (t.id === 'back-home') { ui.inSession = false; render(); window.scrollTo(0, 0); return; }
-    if (t.id === 'resume-active' && active) { ui.inSession = true; render(); window.scrollTo(0, 0); keepAwake(); return; }
+    if (t.id === 'back-home') { ui.inSession = false; render(); scrollAppToTop(); return; }
+    if (t.id === 'resume-active' && active) { ui.inSession = true; render(); scrollAppToTop(); keepAwake(); return; }
     const soreChip = t.closest('[data-sore-muscle]');
     if (soreChip) {
       const mKey = soreChip.dataset.soreMuscle;
@@ -4182,7 +4209,7 @@ view.addEventListener('click', async e => {
     if (t.id === 'finish') return openFinishModal();
     if (t.id === 'cancel') {
       if (confirm(tr('cancelConfirm'))) {
-        active = null; ui.inSession = false; saveActive(); render(); window.scrollTo(0, 0);
+        active = null; ui.inSession = false; saveActive(); render(); scrollAppToTop();
       }
       return;
     }
@@ -4515,7 +4542,7 @@ view.addEventListener('click', async e => {
   if (ui.tab === 'profile') {
     const ed = ui.editingProgram;
     if (ed) {
-      if (t.id === 'ed-cancel' || t.id === 'ed-cancel-top') { ui.editingProgram = null; render(); window.scrollTo(0, 0); return; }
+      if (t.id === 'ed-cancel' || t.id === 'ed-cancel-top') { ui.editingProgram = null; render(); scrollAppToTop(); return; }
       if (t.id === 'ed-day-add') {
         if (ed.days.length >= 7) return;
         const n = ed.days.length + 1;
@@ -4595,7 +4622,7 @@ view.addEventListener('click', async e => {
           ui.tab = 'workout';
           showToast(tr('progStartedToast', { name }));
         }
-        render(); window.scrollTo(0, 0);
+        render(); scrollAppToTop();
         return;
       }
       return;
@@ -4711,7 +4738,7 @@ view.addEventListener('click', async e => {
               showToast(tr('loginOkToast'));
               if (!onboarded || programs.length === 0) {
                 ui.tab = 'workout';
-                window.scrollTo(0, 0);
+                scrollAppToTop();
               }
             }
           } else if (t.id === 'auth-signup') {
@@ -4798,7 +4825,7 @@ view.addEventListener('click', async e => {
         ui.tab = 'workout';
         showToast(tr('progStartedToast', { name: built.name }));
       }
-      render(); window.scrollTo(0, 0);
+      render(); scrollAppToTop();
       return;
     }
   }
@@ -5029,7 +5056,7 @@ modalRoot.addEventListener('click', async e => {
       if (nextTab) {
         ui.tab = nextTab;
         render();
-        window.scrollTo(0, 0);
+        scrollAppToTop();
       }
     }
     return;
