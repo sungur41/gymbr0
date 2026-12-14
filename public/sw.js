@@ -1,8 +1,8 @@
-const CACHE = 'antrenman-v39';
+const CACHE = 'antrenman-v40';
 const ASSETS = [
   './',
   'index.html',
-  'style.css',
+  'style.css?v=40',
   'supabase-lib.js',
   'supabase-config.js',
   'supabase-client.js',
