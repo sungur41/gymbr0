@@ -3632,10 +3632,106 @@ async function openMemberProfile(userId, fromGroupInfo) {
   renderModal();
 }
 
+/* ================= MERKEZİ MODAL SCROLL LOCK ================= */
+const scrollLockState = {
+  locked: false,
+  scrollY: 0,
+  innerScrolls: []
+};
+let lockTouchStartY = 0;
+
+function isAnyOverlayOpen() {
+  return Boolean(document.querySelector('#modal-root .sheet-bg, #modal-root [role="dialog"], .gif-drawer'));
+}
+
+function syncBodyScrollLock() {
+  const open = isAnyOverlayOpen();
+  const rootEl = document.documentElement;
+  const bodyEl = document.body;
+  if (!rootEl || !bodyEl) return;
+
+  if (open && !scrollLockState.locked) {
+    scrollLockState.scrollY = window.scrollY || window.pageYOffset || 0;
+    const saved = [];
+    ['#chat-feed', '.grp-desk-aside'].forEach(sel => {
+      const el = document.querySelector(sel);
+      if (el && el.scrollHeight > el.clientHeight) {
+        saved.push({ sel, top: el.scrollTop });
+      }
+    });
+    scrollLockState.innerScrolls = saved;
+    bodyEl.style.top = `-${scrollLockState.scrollY}px`;
+    rootEl.classList.add('scroll-locked');
+    bodyEl.classList.add('scroll-locked');
+    scrollLockState.locked = true;
+    return;
+  }
+
+  if (!open && scrollLockState.locked) {
+    rootEl.classList.remove('scroll-locked');
+    bodyEl.classList.remove('scroll-locked');
+    bodyEl.style.top = '';
+    const restoreY = scrollLockState.scrollY;
+    const saved = scrollLockState.innerScrolls.slice();
+    scrollLockState.locked = false;
+    scrollLockState.innerScrolls = [];
+    window.scrollTo(0, restoreY);
+    saved.forEach(item => {
+      const el = document.querySelector(item.sel);
+      if (el) el.scrollTop = item.top;
+    });
+  }
+}
+
+document.addEventListener('touchstart', e => {
+  if (!scrollLockState.locked) return;
+  lockTouchStartY = e.touches && e.touches[0] ? e.touches[0].clientY : 0;
+}, { passive: true });
+
+document.addEventListener('touchmove', e => {
+  if (!scrollLockState.locked) return;
+  const scroller = e.target && e.target.closest
+    ? e.target.closest('.sheet, .gif-grid-scroll, textarea')
+    : null;
+  if (!scroller) {
+    e.preventDefault();
+    return;
+  }
+  const maxScroll = scroller.scrollHeight - scroller.clientHeight;
+  if (maxScroll <= 1) {
+    e.preventDefault();
+    return;
+  }
+  const curY = e.touches && e.touches[0] ? e.touches[0].clientY : lockTouchStartY;
+  const dy = curY - lockTouchStartY;
+  lockTouchStartY = curY;
+  if ((scroller.scrollTop <= 0 && dy > 0) || (scroller.scrollTop >= maxScroll - 1 && dy < 0)) {
+    e.preventDefault();
+  }
+}, { passive: false });
+
+if (typeof MutationObserver === 'function') {
+  const scrollLockObserver = new MutationObserver(() => {
+    syncBodyScrollLock();
+  });
+  const mRootEl = $('#modal-root');
+  const vEl = $('#view');
+  if (mRootEl) scrollLockObserver.observe(mRootEl, { childList: true, subtree: true });
+  if (vEl) scrollLockObserver.observe(vEl, { childList: true, subtree: true });
+}
+
 /* ================= BİTİRME YORGUNLUK MODALI ================= */
 function renderModal() {
   const root = $('#modal-root');
   if (!root) return;
+  try {
+    renderModalContent(root);
+  } finally {
+    syncBodyScrollLock();
+  }
+}
+
+function renderModalContent(root) {
   if (ui.finishModal) {
     const m = ui.finishModal;
     const opts = [1, 2, 3].map(level => {
@@ -3786,7 +3882,7 @@ function renderModal() {
 /* ================= RENDER ROOT ================= */
 const view = $('#view');
 function render() {
-  const y = window.scrollY;
+  const y = scrollLockState.locked ? scrollLockState.scrollY : window.scrollY;
   const activeEl = document.activeElement;
   const restoreChatInput = activeEl && activeEl.id === 'chat-input'
     ? { start: activeEl.selectionStart, end: activeEl.selectionEnd }
@@ -3800,6 +3896,7 @@ function render() {
     settings: renderSettings,
     profile: renderProfile
   })[ui.tab]();
+  syncBodyScrollLock();
   const navLabels = {
     workout: tr('tabWorkout'),
     history: tr('tabHistory'),
@@ -3821,13 +3918,15 @@ function render() {
   if (ui.tab === 'group' && groupState.group) {
     bindGroupGifScroll();
   }
-  if (ui.tab === 'group' && groupState.group && groupPinBottomOnOpen) {
-    const docH = document.documentElement ? document.documentElement.scrollHeight : 0;
-    const bodyH = document.body ? document.body.scrollHeight : 0;
-    window.scrollTo(0, Math.max(0, Math.max(docH, bodyH) - window.innerHeight));
-    if (window.GroupChatUI) window.GroupChatUI.scrollFeedToBottom({ instant: true });
-  } else {
-    window.scrollTo(0, y);
+  if (!scrollLockState.locked) {
+    if (ui.tab === 'group' && groupState.group && groupPinBottomOnOpen) {
+      const docH = document.documentElement ? document.documentElement.scrollHeight : 0;
+      const bodyH = document.body ? document.body.scrollHeight : 0;
+      window.scrollTo(0, Math.max(0, Math.max(docH, bodyH) - window.innerHeight));
+      if (window.GroupChatUI) window.GroupChatUI.scrollFeedToBottom({ instant: true });
+    } else {
+      window.scrollTo(0, y);
+    }
   }
   if (restoreChatInput) {
     const nextInp = $('#chat-input');

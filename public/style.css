@@ -426,12 +426,31 @@ h1,h2,h3,.bcard-title,.ai-title,.cal-title,.sidebar-brand-txt b,.btn{font-family
 .sheet-bg{
   position:fixed;inset:0;background:rgba(0,0,0,.72);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
   display:flex;align-items:flex-end;justify-content:center;z-index:50;
-  padding:calc(12px + var(--safe-t)) 12px calc(12px + var(--safe-b))
+  padding:calc(12px + var(--safe-t)) 12px calc(12px + var(--safe-b));
+  overscroll-behavior:contain;touch-action:none
 }
 .sheet{
   width:100%;max-width:520px;background:var(--card);border:1px solid var(--border-hi);
   border-radius:26px;padding:20px 18px calc(20px + var(--safe-b));
-  max-height:86vh;max-height:calc(100dvh - 24px - var(--safe-t) - var(--safe-b));overflow-y:auto;-webkit-overflow-scrolling:touch
+  max-height:86vh;max-height:calc(100dvh - 24px - var(--safe-t) - var(--safe-b));
+  overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y
+}
+html.scroll-locked,
+body.scroll-locked,
+html:has(#modal-root .sheet-bg),
+body:has(#modal-root .sheet-bg),
+html:has(.gif-drawer),
+body:has(.gif-drawer){
+  overflow:hidden !important;
+  overscroll-behavior:none
+}
+body.scroll-locked{
+  position:fixed;left:0;right:0;width:100%;
+  touch-action:none
+}
+body.scroll-locked main,
+body.scroll-locked .chat-feed{
+  touch-action:none
 }
 .sheet h3{margin:0 0 4px;font-size:19px;font-weight:700;letter-spacing:-.02em}
 .sheet .sub{margin:0 0 14px;font-size:13px;color:var(--sub)}
@@ -977,11 +996,15 @@ input.inp:focus,select.inp:focus,textarea:focus{
 
 .gif-drawer{
   background:var(--card);border:1px solid var(--border-hi);border-radius:20px;
-  padding:10px;margin-bottom:8px;box-shadow:0 10px 28px rgba(0,0,0,.5)
+  padding:10px;margin-bottom:8px;box-shadow:0 10px 28px rgba(0,0,0,.5);
+  overscroll-behavior:contain;touch-action:none
 }
 .gif-drawer-head{display:flex;align-items:center;gap:8px;margin-bottom:8px}
 .gif-drawer-head .inp{margin-top:0;padding:8px 12px;font-size:13.5px;border-radius:99px;flex:1;min-width:0}
-.gif-grid-scroll{max-height:230px;overflow-y:auto;-webkit-overflow-scrolling:touch}
+.gif-grid-scroll{
+  max-height:230px;overflow-y:auto;-webkit-overflow-scrolling:touch;
+  overscroll-behavior:contain;touch-action:pan-y
+}
 .gif-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:7px}
 .gif-tile{
   border:1px solid var(--border);background:var(--input);border-radius:12px;
