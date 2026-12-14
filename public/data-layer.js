@@ -46,12 +46,14 @@ window.DataLayer = (function () {
   }
 
   const VALID_WALK_FEELINGS = new Set(['energized', 'normal', 'tired']);
+  const VALID_WALK_TEMPOS = new Set(['light', 'moderate', 'high']);
 
   function normalizeWalkEntry(item) {
     if (!item) return null;
     let rawDate = '';
     let rawDist = null;
     let rawFeel = null;
+    let rawTempo = null;
 
     if (typeof item === 'string') {
       rawDate = item.trim().slice(0, 10);
@@ -60,6 +62,7 @@ window.DataLayer = (function () {
       rawDate = typeof dCandidate === 'string' ? dCandidate.trim().slice(0, 10) : '';
       rawDist = item.distance_km !== undefined ? item.distance_km : item.distanceKm;
       rawFeel = item.feeling;
+      rawTempo = item.tempo;
     }
 
     if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) return null;
@@ -73,7 +76,10 @@ window.DataLayer = (function () {
     const feelStr = typeof rawFeel === 'string' ? rawFeel.trim().toLowerCase() : '';
     const feeling = VALID_WALK_FEELINGS.has(feelStr) ? feelStr : null;
 
-    return { date: rawDate, distance_km, feeling };
+    const tempoStr = typeof rawTempo === 'string' ? rawTempo.trim().toLowerCase() : '';
+    const tempo = VALID_WALK_TEMPOS.has(tempoStr) ? tempoStr : null;
+
+    return { date: rawDate, distance_km, feeling, tempo };
   }
 
   function chunkArray(arr, size) {

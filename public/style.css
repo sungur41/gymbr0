@@ -47,19 +47,20 @@ h1,h2,h3,.bcard-title,.ai-title,.cal-title,.sidebar-brand-txt b,.btn{font-family
 .ic.sm{width:15px;height:15px}
 
 /* ---- üst başlık ---- */
-.topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:4px 0 18px}
+.topbar{
+  position:sticky;top:0;z-index:25;
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  margin:calc(-16px - var(--safe-t)) calc(-16px - var(--safe-r)) 16px calc(-16px - var(--safe-l));
+  padding:calc(12px + var(--safe-t)) calc(16px + var(--safe-r)) 12px calc(16px + var(--safe-l));
+  background:#0d0e10;backdrop-filter:none;-webkit-backdrop-filter:none;
+  border-bottom:1px solid rgba(255,255,255,.08)
+}
 .topbar-start{display:flex;align-items:center;gap:12px;min-width:0;flex:1}
 .topbar-left{min-width:0;flex:1}
-.topbar h1{margin:0;font-size:30px;font-weight:700;letter-spacing:-.03em;line-height:1.1;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.topbar .sub{margin:4px 0 0;font-size:13px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.topbar h1{margin:0;font-family:var(--font-display);font-size:22px;font-weight:700;letter-spacing:-.025em;line-height:1.15;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.topbar .sub{margin:3px 0 0;font-size:12.5px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .topbar-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
-.topbar.topbar-sticky{
-  position:sticky;top:0;z-index:25;
-  margin:calc(-16px - var(--safe-t)) calc(-16px - var(--safe-r)) 12px calc(-16px - var(--safe-l));
-  padding:calc(12px + var(--safe-t)) calc(16px + var(--safe-r)) 12px calc(16px + var(--safe-l));
-  background:var(--bg);
-  border-bottom:1px solid var(--border)
-}
+.topbar.topbar-sticky{margin-bottom:12px}
 .topbar.topbar-sticky h1{font-size:22px}
 .circle-btn{
   width:40px;height:40px;border-radius:50%;border:1px solid var(--border);
@@ -312,12 +313,13 @@ h1,h2,h3,.bcard-title,.ai-title,.cal-title,.sidebar-brand-txt b,.btn{font-family
 
 /* ---- hacim / ilerleme bar kartı ---- */
 .sess-sticky-head{
-  position:sticky;top:0;z-index:25;background:#0d0e10;
-  margin:calc(-16px - var(--safe-t)) calc(-16px - var(--safe-r)) 12px calc(-16px - var(--safe-l));
+  position:sticky;top:0;z-index:25;
+  background:#0d0e10;backdrop-filter:none;-webkit-backdrop-filter:none;
+  margin:calc(-16px - var(--safe-t)) calc(-16px - var(--safe-r)) 14px calc(-16px - var(--safe-l));
   padding:calc(12px + var(--safe-t)) calc(16px + var(--safe-r)) 12px calc(16px + var(--safe-l));
-  border-bottom:1px solid var(--border)
+  border-bottom:1px solid rgba(255,255,255,.08)
 }
-.sess-sticky-head .topbar{margin:0 0 10px}
+.sess-sticky-head .topbar{position:static;margin:0 0 10px;padding:0;background:transparent;border-bottom:0;min-height:0}
 .sess-sticky-head .topbar h1{font-size:22px}
 .sess-sticky-head .vol-card{margin:0;padding:12px 15px;border-radius:16px}
 .sess-sticky-head .vol-num{font-size:26px}
@@ -559,8 +561,8 @@ input.inp:focus,select.inp:focus,textarea:focus{
 .tabs{
   position:fixed;left:0;right:0;bottom:0;width:100%;max-width:100%;
   display:block;
-  background:rgba(13,14,16,.95);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);
-  border-top:1px solid var(--border);
+  background:#0d0e10;backdrop-filter:none;-webkit-backdrop-filter:none;
+  border-top:1px solid rgba(255,255,255,.08);
   padding:0 calc(4px + var(--safe-r)) var(--tabs-safe-b) calc(4px + var(--safe-l));
   z-index:30;overflow:hidden
 }
@@ -634,11 +636,11 @@ input.inp:focus,select.inp:focus,textarea:focus{
   overscroll-behavior-y:contain
 }
 .chat-head{
-  position:sticky;top:calc(6px + var(--safe-t));z-index:20;
+  position:sticky;top:0;z-index:20;
   display:flex;align-items:center;justify-content:space-between;gap:10px;
   padding:10px 14px;margin:0 0 12px;
-  background:rgba(25,25,29,.88);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
-  border:1px solid var(--border);border-radius:18px
+  background:#0d0e10;backdrop-filter:none;-webkit-backdrop-filter:none;
+  border-bottom:1px solid rgba(255,255,255,.08);border-radius:0
 }
 .chat-head-meta{min-width:0;flex:1}
 .chat-head-title{
@@ -731,6 +733,8 @@ input.inp:focus,select.inp:focus,textarea:focus{
   line-height:1.05;color:var(--lime);font-variant-numeric:tabular-nums
 }
 .wcard-vol-unit{font-family:var(--font-mono);font-size:11.5px;font-weight:600;color:var(--sub);letter-spacing:.06em}
+.wcard-tempo-sep{color:var(--mute);font-size:13px;margin:0 2px}
+.wcard-tempo-tag{font-family:var(--font-sans);font-size:12.5px;font-weight:600;color:#d4d4d8}
 .wcard-stats{font-family:var(--font-mono);font-size:11.5px;color:var(--sub);font-variant-numeric:tabular-nums}
 .wcard-exlist{margin-top:10px;display:flex;flex-direction:column;gap:4px}
 .wcard-ex{
@@ -758,8 +762,8 @@ input.inp:focus,select.inp:focus,textarea:focus{
   position:fixed;left:0;right:0;bottom:calc(var(--tabs-h) + var(--tabs-safe-b));
   width:100%;max-width:100%;box-sizing:border-box;margin:0;
   padding:8px calc(12px + var(--safe-r)) 8px calc(12px + var(--safe-l));
-  background:rgba(13,14,16,.96);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
-  border-top:1px solid var(--border);z-index:25
+  background:#0d0e10;backdrop-filter:none;-webkit-backdrop-filter:none;
+  border-top:1px solid rgba(255,255,255,.08);z-index:25
 }
 .chat-form,#chat-form{display:flex;align-items:center;gap:7px;width:100%;max-width:560px;margin:0 auto;min-width:0}
 #chat-input{
@@ -989,9 +993,13 @@ input.inp:focus,select.inp:focus,textarea:focus{
 .gif-state.err{color:#fca5a5}
 
 .chat-gif-wrap{
-  max-width:min(240px,100%);border-radius:16px;overflow:hidden;border:1px solid var(--border);background:var(--input)
+  width:min(288px,76vw);max-width:100%;
+  min-height:180px;aspect-ratio:16 / 10;
+  background:#141518;border:1px solid var(--border);
+  border-radius:12px;overflow:hidden;
+  position:relative;flex-shrink:0
 }
-.chat-gif-img{display:block;width:100%;max-height:240px;object-fit:cover}
+.chat-gif-img{display:block;width:100%;height:100%;object-fit:cover}
 
 /* ---- sohbet program paylaşım kartı ---- */
 .chat-pcard{
@@ -1076,6 +1084,10 @@ input.inp:focus,select.inp:focus,textarea:focus{
 .walk-feel-opt.sel.energized{background:var(--walk-soft);border-color:var(--walk);color:#d1fae5}
 .walk-feel-opt.sel.normal{background:var(--card2);border-color:#fff}
 .walk-feel-opt.sel.tired{background:var(--hard-soft);border-color:var(--hard);color:#fee2e2}
+.walk-tempo-opt{flex-direction:column;gap:2px;padding:11px 6px}
+.walk-tempo-opt small{font-size:10.5px;font-weight:500;color:var(--sub);line-height:1.2}
+.walk-tempo-opt.sel{background:var(--card2);border-color:#f4f4f5;color:#ffffff}
+.walk-tempo-opt.sel small{color:#d4d4d8}
 .walk-meta-pill{
   font-size:10.5px;font-weight:600;border-radius:99px;padding:2px 8px;letter-spacing:-.01em;
   background:var(--walk-soft);color:#6ee7b7;border:1px solid var(--walk-border)
@@ -1096,10 +1108,11 @@ input.inp:focus,select.inp:focus,textarea:focus{
 @media (min-width: 900px){
   body{padding-left:240px}
   main{max-width:1280px;width:100%;margin:0 auto;padding:24px 32px 48px}
-  .topbar{margin:0 0 20px}
-  .topbar.topbar-sticky{
-    margin:0 0 20px;padding:8px 0 14px;border-bottom:1px solid var(--border)
+  .topbar,.topbar.topbar-sticky{
+    margin:-24px -32px 20px;padding:16px 32px 14px;
+    background:#0d0e10;border-bottom:1px solid rgba(255,255,255,.08)
   }
+  .topbar h1,.topbar.topbar-sticky h1{font-size:24px}
 
   .tabs{
     top:0;left:0;bottom:0;right:auto;width:240px;max-width:240px;height:100dvh;
@@ -1164,10 +1177,10 @@ input.inp:focus,select.inp:focus,textarea:focus{
 
   /* Aktif antrenman ekranı: sticky başlık + 2 sütun */
   .sess-sticky-head{
-    margin:-24px -32px 20px;padding:18px 32px 14px;
-    background:#0d0e10;border-bottom:1px solid var(--border)
+    margin:-24px -32px 20px;padding:16px 32px 14px;
+    background:#0d0e10;border-bottom:1px solid rgba(255,255,255,.08)
   }
-  .sess-sticky-head .topbar{margin:0 0 12px}
+  .sess-sticky-head .topbar{position:static;margin:0 0 12px;padding:0;background:transparent;border-bottom:0}
   .desk-sess-grid{
     display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:24px;align-items:start
   }
@@ -1180,7 +1193,7 @@ input.inp:focus,select.inp:focus,textarea:focus{
     display:grid;grid-template-columns:minmax(340px,420px) minmax(0,1fr);
     gap:24px;align-items:start
   }
-  .desk-col-side{position:sticky;top:24px}
+  .desk-col-side{position:sticky;top:84px}
   .desk-col-side>*:first-child,
   .desk-col-main>*:first-child{margin-top:0}
   .desk-col-side>.cal-card:first-child{margin-top:0}

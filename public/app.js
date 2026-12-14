@@ -258,6 +258,7 @@ function normalizeWalk(item) {
   let d = '';
   let rawDist = null;
   let rawFeel = null;
+  let rawTempo = null;
   if (typeof item === 'string') {
     d = item.trim().slice(0, 10);
   } else if (typeof item === 'object') {
@@ -265,6 +266,7 @@ function normalizeWalk(item) {
     d = typeof c === 'string' ? c.trim().slice(0, 10) : '';
     rawDist = item.distance_km !== undefined ? item.distance_km : item.distanceKm;
     rawFeel = item.feeling;
+    rawTempo = item.tempo;
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
   const distNum = num(rawDist);
@@ -273,7 +275,9 @@ function normalizeWalk(item) {
     : null;
   const feelStr = typeof rawFeel === 'string' ? rawFeel.trim().toLowerCase() : '';
   const feeling = (feelStr === 'energized' || feelStr === 'normal' || feelStr === 'tired') ? feelStr : null;
-  return { date: d, distance_km, feeling };
+  const tempoStr = typeof rawTempo === 'string' ? rawTempo.trim().toLowerCase() : '';
+  const tempo = (tempoStr === 'light' || tempoStr === 'moderate' || tempoStr === 'high') ? tempoStr : null;
+  return { date: d, distance_km, feeling, tempo };
 }
 
 function normalizeWalkList(arr) {
@@ -568,6 +572,16 @@ const I18N = {
     walkModalSub: '{date} için mesafe ve his kaydı (isteğe bağlı)',
     walkDistLabel: 'Mesafe (km)',
     walkDistPh: 'Örn: 5.5',
+    walkTempoLabel: 'Tempo',
+    walkTempoLight: 'Hafif',
+    walkTempoLightSub: 'Yürüyüş',
+    walkTempoLightTag: 'Hafif Tempo',
+    walkTempoModerate: 'Orta',
+    walkTempoModerateSub: 'Tempolu',
+    walkTempoModerateTag: 'Orta Tempo',
+    walkTempoHigh: 'Yüksek',
+    walkTempoHighSub: 'Koşu',
+    walkTempoHighTag: 'Yüksek Tempo',
     walkFeelLabel: 'Nasıl hissediyorsun?',
     walkFeelEnergized: 'Enerjik / İyi',
     walkFeelNormal: 'Normal',
@@ -924,6 +938,16 @@ const I18N = {
     walkModalSub: 'Distance & feeling for {date} (optional)',
     walkDistLabel: 'Distance (km)',
     walkDistPh: 'e.g. 5.5',
+    walkTempoLabel: 'Pace',
+    walkTempoLight: 'Light',
+    walkTempoLightSub: 'Walk',
+    walkTempoLightTag: 'Light Pace',
+    walkTempoModerate: 'Moderate',
+    walkTempoModerateSub: 'Brisk',
+    walkTempoModerateTag: 'Moderate Pace',
+    walkTempoHigh: 'High',
+    walkTempoHighSub: 'Run',
+    walkTempoHighTag: 'High Pace',
     walkFeelLabel: 'How do you feel?',
     walkFeelEnergized: 'Energized / Good',
     walkFeelNormal: 'Normal',
@@ -1339,7 +1363,7 @@ function pinGroupBottomBriefly() {
   groupPinBottomTimer = setTimeout(() => {
     groupPinBottomTimer = null;
     groupPinBottomOnOpen = false;
-  }, 700);
+  }, 1500);
 }
 let gifSearchGen = 0;
 let copiedProgFeedIds = new Set((store.get('at2_copied_progs', []) || []).map(String));
@@ -1484,10 +1508,17 @@ function isNearGroupBottom() {
   return (window.scrollY + window.innerHeight) >= (maxH - 140);
 }
 
+function bindGroupGifScroll() {
+  if (window.GroupChatUI && typeof window.GroupChatUI.bindGifLoadHandlers === 'function') {
+    window.GroupChatUI.bindGifLoadHandlers(() => ui.tab === 'group' && isNearGroupBottom());
+  }
+}
+
 function refreshGroupFeedDOM(opts) {
   const feedEl = $('#chat-feed');
   if (feedEl && window.GroupChatUI && typeof window.GroupChatUI.renderFeedItemsHtml === 'function') {
     feedEl.innerHTML = window.GroupChatUI.renderFeedItemsHtml(buildGroupChatCtx());
+    bindGroupGifScroll();
     if (opts && opts.stickToBottom && typeof window.GroupChatUI.scrollFeedToBottom === 'function') {
       window.GroupChatUI.scrollFeedToBottom({ instant: !!(opts && opts.instant) });
     }
@@ -2012,12 +2043,21 @@ function walkFeelingLabel(feeling) {
   return '';
 }
 
+function walkTempoLabel(tempo) {
+  if (tempo === 'light') return tr('walkTempoLightTag');
+  if (tempo === 'moderate') return tr('walkTempoModerateTag');
+  if (tempo === 'high') return tr('walkTempoHighTag');
+  return '';
+}
+
 function formatWalkTag(w) {
   if (!w) return '';
   const parts = [];
   if (w.distance_km != null && Number.isFinite(Number(w.distance_km)) && Number(w.distance_km) > 0) {
     parts.push(`${Number(w.distance_km).toLocaleString(lang === 'en' ? 'en-US' : 'tr-TR', { maximumFractionDigits: 2 })} km`);
   }
+  const tl = walkTempoLabel(w.tempo);
+  if (tl) parts.push(tl);
   const fl = walkFeelingLabel(w.feeling);
   if (fl) parts.push(fl);
   return parts.join(' · ');
@@ -2029,6 +2069,7 @@ function openWalkModal(dateStr) {
   ui.walkModal = {
     date: d,
     distanceInput: existing && existing.distance_km != null ? String(existing.distance_km) : '',
+    tempo: (existing && existing.tempo) ? existing.tempo : 'moderate',
     feeling: existing && existing.feeling ? existing.feeling : null,
     isEdit: !!existing,
     shareToGroup: !existing && !!(groupState.group && authState.authenticated)
@@ -2036,13 +2077,14 @@ function openWalkModal(dateStr) {
   renderModal();
 }
 
-function saveWalkEntry(dateStr, rawDistance, feeling, shouldShare) {
+function saveWalkEntry(dateStr, rawDistance, feeling, shouldShare, tempo) {
   const distNum = num(rawDistance);
   const distance_km = (distNum !== null && distNum >= 0 && distNum <= 999.99)
     ? Math.round(distNum * 100) / 100
     : null;
   const cleanFeel = (feeling === 'energized' || feeling === 'normal' || feeling === 'tired') ? feeling : null;
-  const entry = { date: dateStr, distance_km, feeling: cleanFeel };
+  const cleanTempo = (tempo === 'light' || tempo === 'moderate' || tempo === 'high') ? tempo : 'moderate';
+  const entry = { date: dateStr, distance_km, feeling: cleanFeel, tempo: cleanTempo };
   const doShare = !!(shouldShare && groupState.group && authState.authenticated && authState.user && window.DataLayer);
 
   walks = normalizeWalkList([...walks.filter(w => w.date !== dateStr), entry]);
@@ -2494,11 +2536,15 @@ async function _runSyncWithDb() {
     sessions = sortSessions([...mergedMap.values()]);
     saveSessions();
 
+    const prevTempoByDate = new Map(walks.filter(w => w && w.tempo).map(w => [w.date, w.tempo]));
     const wDel = new Set(pendingWalkDels);
     const wMergedMap = new Map();
     (remote.walks || []).forEach(item => {
       const w = normalizeWalk(item);
-      if (w && !wDel.has(w.date)) wMergedMap.set(w.date, w);
+      if (w && !wDel.has(w.date)) {
+        if (!w.tempo && prevTempoByDate.has(w.date)) w.tempo = prevTempoByDate.get(w.date);
+        wMergedMap.set(w.date, w);
+      }
     });
     const wPendingSet = new Set(pendingWalkAdds.map(x => String(typeof x === 'string' ? x : (x && x.date) || '').slice(0, 10)));
     walks.forEach(w => {
@@ -3673,6 +3719,15 @@ function renderModal() {
   }
   if (ui.walkModal) {
     const wm = ui.walkModal;
+    const curTempo = (wm.tempo === 'light' || wm.tempo === 'moderate' || wm.tempo === 'high') ? wm.tempo : 'moderate';
+    const tempoOpts = [
+      { key: 'light', label: tr('walkTempoLight'), sub: tr('walkTempoLightSub') },
+      { key: 'moderate', label: tr('walkTempoModerate'), sub: tr('walkTempoModerateSub') },
+      { key: 'high', label: tr('walkTempoHigh'), sub: tr('walkTempoHighSub') }
+    ].map(opt => {
+      const sel = curTempo === opt.key ? ' sel' : '';
+      return `<button type="button" class="walk-feel-opt walk-tempo-opt${sel}" data-walk-tempo="${opt.key}"><b>${esc(opt.label)}</b><small>${esc(opt.sub)}</small></button>`;
+    }).join('');
     const feelOpts = [
       { key: 'energized', label: tr('walkFeelEnergized') },
       { key: 'normal', label: tr('walkFeelNormal') },
@@ -3700,6 +3755,8 @@ function renderModal() {
         </div>
         <label class="fl" for="walk-dist">${esc(tr('walkDistLabel'))}</label>
         <input class="inp" id="walk-dist" type="number" inputmode="decimal" step="0.1" min="0" max="999" placeholder="${esc(tr('walkDistPh'))}" value="${esc(wm.distanceInput)}">
+        <label class="fl" style="margin-top:14px">${esc(tr('walkTempoLabel'))}</label>
+        <div class="fat-grid" style="margin-top:6px">${tempoOpts}</div>
         <label class="fl" style="margin-top:14px">${esc(tr('walkFeelLabel'))}</label>
         <div class="fat-grid" style="margin-top:6px">${feelOpts}</div>
         ${shareToggle}
@@ -3761,6 +3818,9 @@ function render() {
   });
   updateGroupNavLabel();
   updateGroupBadge();
+  if (ui.tab === 'group' && groupState.group) {
+    bindGroupGifScroll();
+  }
   if (ui.tab === 'group' && groupState.group && groupPinBottomOnOpen) {
     const docH = document.documentElement ? document.documentElement.scrollHeight : 0;
     const bodyH = document.body ? document.body.scrollHeight : 0;
@@ -3979,6 +4039,7 @@ view.addEventListener('submit', async e => {
     const inp = $('#chat-input');
     const text = ((inp && inp.value) || groupState.chatDraft || '').trim();
     if (!text) return;
+    pinGroupBottomBriefly();
     groupState.sending = true;
     groupState.chatDraft = '';
     if (inp) inp.value = '';
@@ -4283,6 +4344,7 @@ view.addEventListener('click', async e => {
       const idx = Number(gifTile.dataset.gifIdx);
       const chosen = groupState.gifResults[idx];
       if (!chosen) return;
+      pinGroupBottomBriefly();
       groupState.gifPickerOpen = false;
       groupState.sending = true;
       render();
@@ -4798,8 +4860,19 @@ modalRoot.addEventListener('click', async e => {
       renderModal();
       return;
     }
+    const tempoBtn = t.closest('[data-walk-tempo]');
+    if (tempoBtn) {
+      if ($('#walk-dist')) ui.walkModal.distanceInput = $('#walk-dist').value;
+      const tp = tempoBtn.dataset.walkTempo;
+      if (tp === 'light' || tp === 'moderate' || tp === 'high') {
+        ui.walkModal.tempo = tp;
+      }
+      renderModal();
+      return;
+    }
     const feelBtn = t.closest('[data-walk-feel]');
     if (feelBtn) {
+      if ($('#walk-dist')) ui.walkModal.distanceInput = $('#walk-dist').value;
       const f = feelBtn.dataset.walkFeel;
       ui.walkModal.feeling = ui.walkModal.feeling === f ? null : f;
       renderModal();
@@ -4807,7 +4880,7 @@ modalRoot.addEventListener('click', async e => {
     }
     if (t.id === 'walk-save') {
       const distVal = $('#walk-dist') ? $('#walk-dist').value : ui.walkModal.distanceInput;
-      saveWalkEntry(ui.walkModal.date, distVal, ui.walkModal.feeling, ui.walkModal.shareToGroup);
+      saveWalkEntry(ui.walkModal.date, distVal, ui.walkModal.feeling, ui.walkModal.shareToGroup, ui.walkModal.tempo);
       return;
     }
     if (t.id === 'walk-delete') {

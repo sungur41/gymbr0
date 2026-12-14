@@ -196,7 +196,7 @@ window.GroupChatUI = (function () {
       : '';
 
     const mediaHtml = safeUrl
-      ? '<div class="chat-gif-wrap"><img class="chat-gif-img" src="' + esc(safeUrl) + '" alt="' + esc(title) + '" loading="lazy"></div>'
+      ? '<div class="chat-gif-wrap"><img class="chat-gif-img" src="' + esc(safeUrl) + '" alt="' + esc(title) + '" loading="lazy" decoding="async"></div>'
       : '<div class="chat-bubble">GIF</div>';
 
     return (
@@ -331,21 +331,31 @@ window.GroupChatUI = (function () {
       ? '<span class="walk-feel-pill ' + esc(feel) + '">' + esc(feelLabel) + '</span>'
       : '';
 
+    const tempo = typeof payload.tempo === 'string' ? payload.tempo.trim().toLowerCase() : '';
+    let tempoLabel = '';
+    if (tempo === 'light') tempoLabel = t(ctx, 'walkTempoLightTag', 'Hafif Tempo', 'Light Pace');
+    else if (tempo === 'moderate') tempoLabel = t(ctx, 'walkTempoModerateTag', 'Orta Tempo', 'Moderate Pace');
+    else if (tempo === 'high') tempoLabel = t(ctx, 'walkTempoHighTag', 'Yüksek Tempo', 'High Pace');
+
     const dateLabel = payload.date ? fmtDate(payload.date) : t(ctx, 'walkHistTitle', 'Yürüyüş / Koşu', 'Walk / Run');
     const distNum = payload.distance_km != null ? Number(payload.distance_km) : null;
     const hasDist = distNum !== null && Number.isFinite(distNum) && distNum > 0;
     const distFormatted = hasDist
       ? distNum.toLocaleString(ctx.lang === 'en' ? 'en-US' : 'tr-TR', { minimumFractionDigits: 1, maximumFractionDigits: 2 })
       : '';
+    const tempoRowHtml = tempoLabel
+      ? '<span class="wcard-tempo-sep" aria-hidden="true">·</span><span class="wcard-tempo-tag">' + esc(tempoLabel) + '</span>'
+      : '';
     const metricsInner = hasDist
       ? '<div class="wcard-metrics-top"><span class="wcard-day">' + esc(dateLabel) + '</span></div>' +
         '<div class="wcard-vol-row">' +
           '<span class="wcard-vol-num">' + esc(distFormatted) + '</span>' +
           '<span class="wcard-vol-unit">KM</span>' +
+          tempoRowHtml +
         '</div>'
       : '<div class="wcard-metrics-top">' +
           '<span class="wcard-day">' + esc(dateLabel) + '</span>' +
-          '<span class="wcard-stats">' + esc(t(ctx, 'walkHistTitle', 'Yürüyüş / Koşu', 'Walk / Run')) + '</span>' +
+          '<span class="wcard-stats">' + esc(t(ctx, 'walkHistTitle', 'Yürüyüş / Koşu', 'Walk / Run') + (tempoLabel ? ' · ' + tempoLabel : '')) + '</span>' +
         '</div>';
 
     const walkNotePrefix = t(ctx, 'noteLabel', 'Not:', 'Note:');
@@ -1242,6 +1252,32 @@ window.GroupChatUI = (function () {
     }
   }
 
+  function bindGifLoadHandlers(isAtBottomFn) {
+    const feed = document.getElementById('chat-feed');
+    if (!feed) return;
+    const imgs = feed.querySelectorAll('img.chat-gif-img');
+    for (let i = 0; i < imgs.length; i++) {
+      const img = imgs[i];
+      if (!img || img.dataset.gifScrollBound) continue;
+      img.dataset.gifScrollBound = '1';
+      img.addEventListener('load', function () {
+        if (typeof isAtBottomFn === 'function' && !isAtBottomFn()) return;
+        const snap = function () {
+          const curFeed = document.getElementById('chat-feed');
+          if (curFeed) curFeed.scrollTop = curFeed.scrollHeight;
+          const docH = document.documentElement ? document.documentElement.scrollHeight : 0;
+          const bodyH = document.body ? document.body.scrollHeight : 0;
+          const targetTop = Math.max(0, Math.max(docH, bodyH) - window.innerHeight);
+          window.scrollTo(0, targetTop);
+        };
+        snap();
+        if (typeof window.requestAnimationFrame === 'function') {
+          window.requestAnimationFrame(snap);
+        }
+      }, { once: true });
+    }
+  }
+
   return {
     renderGroupTab: renderGroupTab,
     renderFeedItemsHtml: renderFeedItemsHtml,
@@ -1250,6 +1286,7 @@ window.GroupChatUI = (function () {
     renderShareProgramModal: renderShareProgramModal,
     renderSharedProgramDetailModal: renderSharedProgramDetailModal,
     renderGifGridHtml: renderGifGridHtml,
-    scrollFeedToBottom: scrollFeedToBottom
+    scrollFeedToBottom: scrollFeedToBottom,
+    bindGifLoadHandlers: bindGifLoadHandlers
   };
 })();
