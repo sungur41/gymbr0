@@ -1,4 +1,4 @@
-const CACHE = 'antrenman-v45';
+const CACHE = 'antrenman-v46';
 const ASSETS = [
   './',
   'index.html',

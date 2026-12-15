@@ -91,13 +91,15 @@ CREATE TABLE IF NOT EXISTS public.walks (
   walk_date DATE NOT NULL,
   distance_km NUMERIC(5, 2) CHECK (distance_km IS NULL OR (distance_km >= 0 AND distance_km <= 999.99)),
   feeling TEXT CHECK (feeling IS NULL OR feeling IN ('energized', 'normal', 'tired')),
+  tempo TEXT CHECK (tempo IS NULL OR (tempo = ANY (ARRAY['light'::text, 'moderate'::text, 'high'::text]))),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (user_id, walk_date)
 );
 
 ALTER TABLE public.walks
   ADD COLUMN IF NOT EXISTS distance_km NUMERIC(5, 2) CHECK (distance_km IS NULL OR (distance_km >= 0 AND distance_km <= 999.99)),
-  ADD COLUMN IF NOT EXISTS feeling TEXT CHECK (feeling IS NULL OR feeling IN ('energized', 'normal', 'tired'));
+  ADD COLUMN IF NOT EXISTS feeling TEXT CHECK (feeling IS NULL OR feeling IN ('energized', 'normal', 'tired')),
+  ADD COLUMN IF NOT EXISTS tempo TEXT CHECK (tempo IS NULL OR (tempo = ANY (ARRAY['light'::text, 'moderate'::text, 'high'::text])));
 
 CREATE INDEX IF NOT EXISTS idx_walks_user_date
   ON public.walks (user_id, walk_date DESC);

@@ -144,7 +144,7 @@ window.DataLayer = (function () {
         .limit(500),
       client
         .from('walks')
-        .select('walk_date, distance_km, feeling')
+        .select('walk_date, distance_km, feeling, tempo')
         .eq('user_id', userId)
         .order('walk_date', { ascending: false })
         .limit(400),
@@ -579,6 +579,7 @@ window.DataLayer = (function () {
         walk_date: norm.date,
         distance_km: norm.distance_km,
         feeling: norm.feeling,
+        tempo: norm.tempo,
       });
     }
     const rows = Array.from(byDate.values());

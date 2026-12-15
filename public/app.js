@@ -2739,7 +2739,7 @@ async function _runSyncWithDb() {
 
     if (pendingWalkAdds.length) {
       const dateList = [...new Set(pendingWalkAdds.map(x => String(typeof x === 'string' ? x : (x && x.date) || '').slice(0, 10)).filter(Boolean))];
-      const payloadList = dateList.map(d => findWalk(d) || { date: d, distance_km: null, feeling: null });
+      const payloadList = dateList.map(d => findWalk(d) || { date: d, distance_km: null, feeling: null, tempo: null });
       if (payloadList.length) await dl.addWalks(uid, payloadList);
       const addedSet = new Set(dateList);
       pendingWalkAdds = pendingWalkAdds.filter(x => !addedSet.has(String(typeof x === 'string' ? x : (x && x.date) || '').slice(0, 10)));

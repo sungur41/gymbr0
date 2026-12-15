@@ -21,7 +21,7 @@ Kurallar:
   1) Ağırlık ve tekrar gelişimi (son setlerde hedef tekrara ulaşıp küçük bir kilo artışı hak eden hareketleri ve gerçek sayılarını söyle)
   2) Yorgunluk puanları (1=Rahat, 2=İdeal, 3=Çok yorucu) ve notlar: üst üste "Çok yorucu" varsa dinlenme veya set azaltma öner; "Rahat" gidiyorsa hafifçe zorlaşmayı öner
   3) Ertesi gün kas ağrısı (DOMS) analizi: Kullanıcının bildirdiği ağrı bölgelerini, o antrenmanda (ve aktif programda) çalıştığı hareketlerle kıyasla. Hedeflenen kaslar dışındaki bir bölgede ağrı varsa (ör. biceps hareketi olmayan bir günde biceps ağrısı veya göğüs/omuz gününde alt sırt/bel ağrısı), bunun olası bir form hatası veya yardımcı kas telafisi olabileceğini açıkça belirt ve o bölgeye aşırı yük binmemesi için somut öneri ver
-  4) Antrenman + yürüyüş/koşu düzeni (varsa km mesafesi ve hissiyle kardiyo/toparlanma dengesi) ve bir sonraki antrenman için net, uygulanabilir 1 somut hedef
+  4) Antrenman + yürüyüş/koşu düzeni (varsa km mesafesi, temposu ve hissiyle kardiyo/toparlanma dengesi) ve bir sonraki antrenman için net, uygulanabilir 1 somut hedef
 - Toplam uzunluk en fazla 175 kelime olsun.`;
 
 const SYSTEM_PROMPT_EN = `You are the user's warm, encouraging, and honest personal training coach.
@@ -34,21 +34,42 @@ Rules:
   1) Weight and rep progression (name specific exercises and recent sets ready for a small weight increase)
   2) Fatigue ratings (1=Easy, 2=Ideal, 3=Very taxing) and session notes: suggest extra recovery or trimming sets if consecutive sessions feel "Very taxing"; suggest gradual progression if "Easy"
   3) Next-day soreness (DOMS) check: compare the user's reported sore muscles against the exercises actually performed in that session (and active program). If soreness appears in a muscle NOT targeted by that workout (e.g., biceps soreness without biceps exercises, or lower-back soreness on a chest/shoulder day), explicitly call out a possible form breakdown or synergist compensation and give a concrete cue to protect that area
-  4) Training + walk/run consistency (including distance km and recovery feeling if logged) relative to the user's goal and one clear target for the next session
+  4) Training + walk/run consistency (including distance km, pace, and recovery feeling if logged) relative to the user's goal and one clear target for the next session
 - Keep total length under 175 words.`;
+
+interface ProgramExerciseShape {
+  id: string;
+  name: string;
+  sets: number;
+  reps: string;
+  type?: string;
+  note?: string;
+}
 
 interface ProgramShape {
   name?: string;
+  description?: string;
   days?: Array<{
     id: string;
     name: string;
     focus?: string;
-    exercises?: Array<{ id: string; name: string; sets: number; reps: string }>;
+    exercises?: ProgramExerciseShape[];
   }>;
+}
+
+interface ProgramRow {
+  id: string;
+  client_id: string | null;
+  name: string;
+  description: string | null;
+  program_json: ProgramShape;
+  is_active: boolean;
 }
 
 interface SessionRow {
   id: string;
+  program_id?: string | null;
+  program_client_id?: string | null;
   workout_date: string;
   day_id: string;
   day_name: string | null;
@@ -90,10 +111,16 @@ const WALK_FEELING_LABEL: Record<"tr" | "en", Record<string, string>> = {
   en: { energized: "Energized / Good", normal: "Normal", tired: "Tired" },
 };
 
+const WALK_TEMPO_LABEL: Record<"tr" | "en", Record<string, string>> = {
+  tr: { light: "Hafif Tempo", moderate: "Orta Tempo", high: "Yüksek Tempo" },
+  en: { light: "Light Pace", moderate: "Moderate Pace", high: "High Pace" },
+};
+
 interface WalkRow {
   walk_date: string;
   distance_km: number | string | null;
   feeling: string | null;
+  tempo: string | null;
 }
 
 function formatWalkLine(w: WalkRow, lang: "tr" | "en"): string {
@@ -102,10 +129,60 @@ function formatWalkLine(w: WalkRow, lang: "tr" | "en"): string {
     const km = Number(w.distance_km);
     if (Number.isFinite(km) && km > 0) details.push(`${km} km`);
   }
+  if (w.tempo && WALK_TEMPO_LABEL[lang][w.tempo]) {
+    details.push(WALK_TEMPO_LABEL[lang][w.tempo]);
+  }
   if (w.feeling && WALK_FEELING_LABEL[lang][w.feeling]) {
     details.push(WALK_FEELING_LABEL[lang][w.feeling]);
   }
-  return details.length > 0 ? `${w.walk_date} (${details.join(", ")})` : w.walk_date;
+  return details.length > 0 ? `${w.walk_date} (${details.join(" · ")})` : w.walk_date;
+}
+
+function findDayNameInProgram(prog: ProgramRow | null, dayId: string): string | null {
+  const days = prog?.program_json?.days;
+  if (!Array.isArray(days)) return null;
+  const match = days.find((d) => d.id === dayId);
+  const name = match?.name?.trim();
+  return name || null;
+}
+
+function findExMetaInProgram(
+  prog: ProgramRow | null,
+  exId: string
+): { name: string; reps: string } | null {
+  const days = prog?.program_json?.days;
+  if (!Array.isArray(days)) return null;
+  for (const d of days) {
+    const ex = (d.exercises ?? []).find((e) => e.id === exId);
+    if (ex) return { name: ex.name, reps: ex.reps };
+  }
+  return null;
+}
+
+function formatActiveProgramPlan(progRow: ProgramRow | null, lang: "tr" | "en"): string {
+  const days = progRow?.program_json?.days;
+  if (!Array.isArray(days) || days.length === 0) return "";
+  const isEn = lang === "en";
+  const desc = (progRow?.description || progRow?.program_json?.description || "").trim();
+  const lines: string[] = [];
+  if (desc) {
+    lines.push(`${isEn ? "Program summary" : "Program özeti"}: ${desc}`);
+  }
+  lines.push(isEn ? "Active program plan:" : "Aktif program planı:");
+  for (const d of days) {
+    const focus = d.focus?.trim() ? ` (${d.focus.trim()})` : "";
+    const exText = (d.exercises ?? [])
+      .map((ex) => {
+        const typeLabel = ex.type === "iso"
+          ? (isEn ? "iso" : "izolasyon")
+          : (isEn ? "compound" : "bileşik");
+        const note = typeof ex.note === "string" ? ex.note.trim().slice(0, 120) : "";
+        return `${ex.name} ${ex.sets}x${ex.reps} [${typeLabel}]${note ? ` (${note})` : ""}`;
+      })
+      .join(", ");
+    lines.push(`- ${d.name}${focus}: ${exText}`);
+  }
+  return lines.join("\n");
 }
 
 const MUSCLE_LABELS: Record<"tr" | "en", Record<string, string>> = {
@@ -252,16 +329,16 @@ export async function handleAnalyze(
     const [sessionsRes, walksRes, progsRes, profileRes] = await Promise.all([
       supabase.select<SessionRow>(
         "workout_sessions",
-        `select=id,workout_date,day_id,day_name,duration_min,fatigue,notes,sore_muscles,soreness_logged_at&user_id=eq.${uid}&order=workout_date.desc,created_at.desc&limit=12`,
+        `select=id,program_id,program_client_id,workout_date,day_id,day_name,duration_min,fatigue,notes,sore_muscles,soreness_logged_at&user_id=eq.${uid}&order=workout_date.desc,created_at.desc&limit=12`,
         { countExact: true }
       ),
       supabase.select<WalkRow>(
         "walks",
-        `select=walk_date,distance_km,feeling&user_id=eq.${uid}&walk_date=gte.${sixtyDaysAgo}&order=walk_date.desc`
+        `select=walk_date,distance_km,feeling,tempo&user_id=eq.${uid}&walk_date=gte.${sixtyDaysAgo}&order=walk_date.desc`
       ),
-      supabase.select<{ name: string; program_json: ProgramShape; is_active: boolean }>(
+      supabase.select<ProgramRow>(
         "programs",
-        `select=name,program_json,is_active&user_id=eq.${uid}&order=is_active.desc,updated_at.desc`
+        `select=id,client_id,name,description,program_json,is_active&user_id=eq.${uid}&order=is_active.desc,updated_at.desc`
       ),
       supabase.select<ProfileRow>(
         "profiles",
@@ -305,16 +382,18 @@ export async function handleAnalyze(
     }
 
     const exMeta = new Map<string, { name: string; reps: string }>();
-    const dayNames = new Map<string, string>();
-    const allProgs: ProgramShape[] = progRows.map((r) => r.program_json);
-    for (const p of allProgs) {
-      for (const d of p?.days ?? []) {
-        if (!dayNames.has(d.id)) dayNames.set(d.id, d.name);
+    const progByUuid = new Map<string, ProgramRow>();
+    const progByClientId = new Map<string, ProgramRow>();
+    for (const r of progRows) {
+      if (r.id) progByUuid.set(String(r.id), r);
+      if (r.client_id) progByClientId.set(String(r.client_id), r);
+      for (const d of r.program_json?.days ?? []) {
         for (const ex of d.exercises ?? []) {
           if (!exMeta.has(ex.id)) exMeta.set(ex.id, { name: ex.name, reps: ex.reps });
         }
       }
     }
+    const activeProgRow = progRows.find((r) => r.is_active) ?? progRows[0] ?? null;
 
     const setsBySession = new Map<string, Map<string, { nameFallback: string | null; sets: string[] }>>();
     for (const r of setRows) {
@@ -334,7 +413,11 @@ export async function handleAnalyze(
     }
 
     const todayStr = new Date().toISOString().slice(0, 10);
-    const activeProgName = progRows[0]?.name || allProgs[0]?.name || (isEn ? "Active Program" : "Aktif Program");
+    const activeProgName =
+      activeProgRow?.name ||
+      activeProgRow?.program_json?.name ||
+      (isEn ? "Active Program" : "Aktif Program");
+    const activePlanBlock = formatActiveProgramPlan(activeProgRow, lang);
     const userGoal =
       profileRow?.goal_text?.trim() ||
       (isEn ? "General muscle growth and strength gain" : "Genel kas gelişimi ve güç artışı");
@@ -353,18 +436,29 @@ export async function handleAnalyze(
     const totalCount = sessionsRes.count ?? sessionRows.length;
 
     const sessionLines = sessionRows.map((s) => {
+      const matchedProg =
+        (s.program_id ? progByUuid.get(String(s.program_id)) : undefined) ??
+        (s.program_client_id ? progByClientId.get(String(s.program_client_id)) : undefined) ??
+        null;
       const exMap = setsBySession.get(String(s.id));
       const parts: string[] = [];
       if (exMap) {
         for (const [exId, entry] of exMap.entries()) {
-          const meta = exMeta.get(exId);
+          const meta =
+            findExMetaInProgram(matchedProg, exId) ??
+            findExMetaInProgram(activeProgRow, exId) ??
+            exMeta.get(exId);
           const label = meta
             ? `${meta.name} (${isEn ? "target" : "hedef"} ${meta.reps})`
             : entry.nameFallback || exId;
           parts.push(`${label}: ${entry.sets.join(", ")}`);
         }
       }
-      const dName = dayNames.get(s.day_id) ?? s.day_name ?? s.day_id;
+      const dName =
+        (typeof s.day_name === "string" && s.day_name.trim()) ||
+        findDayNameInProgram(matchedProg, s.day_id) ||
+        findDayNameInProgram(activeProgRow, s.day_id) ||
+        s.day_id;
       const dur = s.duration_min ? ` · ${s.duration_min} ${isEn ? "min" : "dk"}` : "";
       const fat =
         s.fatigue && FATIGUE_LABEL[lang][s.fatigue]
@@ -382,7 +476,8 @@ export async function handleAnalyze(
             `User goal: ${userGoal}`,
             ...(bodyStatsLine ? [bodyStatsLine] : []),
             `Active program: ${activeProgName}`,
-            `Recent session count: ${sessionRows.length}`,
+            ...(activePlanBlock ? [activePlanBlock] : []),
+            `Total logged workouts: ${totalCount} (showing details for the latest ${sessionRows.length} sessions below)`,
             `Walk/Run logs in last 60 days (${walkRows.length} days): ${walkRows.map((w) => formatWalkLine(w, "en")).join("; ") || "none"}`,
             "",
             "Recent workout logs (newest first):",
@@ -393,7 +488,8 @@ export async function handleAnalyze(
             `Kullanıcı hedefi: ${userGoal}`,
             ...(bodyStatsLine ? [bodyStatsLine] : []),
             `Aktif program: ${activeProgName}`,
-            `Toplam son dönem antrenman sayısı: ${sessionRows.length}`,
+            ...(activePlanBlock ? [activePlanBlock] : []),
+            `Toplam kayıtlı antrenman: ${totalCount} (aşağıda son ${sessionRows.length} seansın detayı yer alır)`,
             `Son 60 günde yürüyüş/koşu kayıtları (${walkRows.length} gün): ${walkRows.map((w) => formatWalkLine(w, "tr")).join("; ") || "yok"}`,
             "",
             "Son antrenman kayıtları (en yeniden eskiye):",
