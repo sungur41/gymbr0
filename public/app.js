@@ -459,7 +459,7 @@ function resetLocalUserData() {
     'at2_pending_walk_adds', 'at2_pending_walk_dels',
     'at2_pending_prog_upserts', 'at2_pending_prog_deletes',
     'at2_pending_prog_activate', 'at2_pending_profile',
-    'at2_my_rank', 'at2_leaderboard'
+    'at2_my_rank', 'at2_leaderboard', 'at2_leaderboard_total'
   ].forEach(k => store.del(k));
 }
 function saveQueue() {
@@ -1397,6 +1397,7 @@ const groupState = {
 const rankState = {
   myRank: store.get('at2_my_rank', null),
   leaderboard: Array.isArray(store.get('at2_leaderboard', [])) ? store.get('at2_leaderboard', []) : [],
+  totalCount: Number(store.get('at2_leaderboard_total', 0)) || 0,
   loading: false,
   loaded: false,
   lastFetchAt: 0,
@@ -1410,6 +1411,7 @@ function clearRankState() {
   leaderboardFetchPromise = null;
   rankState.myRank = null;
   rankState.leaderboard = [];
+  rankState.totalCount = 0;
   rankState.loading = false;
   rankState.loaded = false;
   rankState.lastFetchAt = 0;
@@ -1424,6 +1426,10 @@ function sortLeaderboardRows(list) {
     const sa = Number(a && a.scored_workouts) || 0;
     const sb = Number(b && b.scored_workouts) || 0;
     if (sb !== sa) return sb - sa;
+    const na = String((a && a.display_name) || '');
+    const nb = String((b && b.display_name) || '');
+    const nameCmp = na.localeCompare(nb, undefined, { sensitivity: 'base' });
+    if (nameCmp !== 0) return nameCmp;
     return String((a && a.updated_at) || '').localeCompare(String((b && b.updated_at) || ''));
   });
 }
@@ -1479,13 +1485,19 @@ async function refreshMyRankSilent() {
     if (row && row.user_id) {
       rankState.myRank = row;
       store.set('at2_my_rank', row);
-      const uid = String(row.user_id);
-      const list = Array.isArray(rankState.leaderboard) ? [...rankState.leaderboard] : [];
-      const idx = list.findIndex(r => r && String(r.user_id) === uid);
-      if (idx >= 0) list[idx] = row;
-      else list.push(row);
-      rankState.leaderboard = sortLeaderboardRows(list).slice(0, 100);
-      store.set('at2_leaderboard', rankState.leaderboard);
+      if (rankState.loaded) {
+        const uid = String(row.user_id);
+        const list = Array.isArray(rankState.leaderboard) ? [...rankState.leaderboard] : [];
+        const idx = list.findIndex(r => r && String(r.user_id) === uid);
+        if (idx >= 0) list[idx] = row;
+        else list.push(row);
+        rankState.leaderboard = sortLeaderboardRows(list).slice(0, 500);
+        rankState.totalCount = Math.max(Number(rankState.totalCount) || 0, rankState.leaderboard.length);
+        store.set('at2_leaderboard', rankState.leaderboard);
+        store.set('at2_leaderboard_total', rankState.totalCount);
+      } else {
+        loadLeaderboard({ force: true });
+      }
       if ((ui.tab === 'profile' && !ui.editingProgram) || (ui.tab === 'group' && ui.onlineSubView === 'leaderboard')) {
         render();
       }
@@ -1505,7 +1517,7 @@ async function loadLeaderboard(opts) {
   if (leaderboardFetchPromise) {
     return leaderboardFetchPromise;
   }
-  if (!force && rankState.loaded && (Date.now() - rankState.lastFetchAt) < 30000) {
+  if (!force && rankState.loaded && rankState.leaderboard.length > 1 && (Date.now() - rankState.lastFetchAt) < 30000) {
     return rankState.leaderboard;
   }
   rankState.loading = true;
@@ -1515,13 +1527,20 @@ async function loadLeaderboard(opts) {
   }
   leaderboardFetchPromise = (async () => {
     try {
-      const rows = await window.DataLayer.fetchGlobalLeaderboard(100);
-      const clean = Array.isArray(rows) ? rows : [];
+      const res = await window.DataLayer.fetchGlobalLeaderboard(500);
+      const rawRows = Array.isArray(res && res.rows) ? res.rows : (Array.isArray(res) ? res : []);
+      const clean = sortLeaderboardRows(rawRows);
+      const totalCount =
+        res && typeof res.totalCount === 'number' && Number.isFinite(res.totalCount)
+          ? Math.max(res.totalCount, clean.length)
+          : clean.length;
       rankState.leaderboard = clean;
+      rankState.totalCount = totalCount;
       rankState.loaded = true;
       rankState.lastFetchAt = Date.now();
       rankState.error = '';
       store.set('at2_leaderboard', clean);
+      store.set('at2_leaderboard_total', totalCount);
       if (authState.user && authState.user.id) {
         const uid = String(authState.user.id);
         const mine = clean.find(r => r && String(r.user_id) === uid);
@@ -1532,6 +1551,7 @@ async function loadLeaderboard(opts) {
       }
       return clean;
     } catch (err) {
+      console.warn('loadLeaderboard error:', err);
       rankState.error = (err && err.message) || tr('authGenericErr');
       return rankState.leaderboard;
     } finally {
@@ -3052,8 +3072,8 @@ async function _runSyncWithDb(opts) {
     } else if (groupState.loaded) {
       catchUpGroupFeed({ includeMembers: true });
     }
-    if (!rankState.loaded && !rankState.loading) {
-      loadLeaderboard();
+    if ((!rankState.loaded || rankState.leaderboard.length <= 1) && !rankState.loading) {
+      loadLeaderboard({ force: !rankState.loaded || rankState.leaderboard.length <= 1 });
     }
     if (!rankState.myRank) {
       refreshMyRankSilent();
@@ -4568,7 +4588,7 @@ document.querySelectorAll('#tabs button[data-tab]').forEach(b => b.onclick = () 
     } else {
       window.scrollTo(0, 0);
       if (authState.authenticated) {
-        loadLeaderboard();
+        loadLeaderboard({ force: rankState.leaderboard.length <= 1 });
         if (!groupState.loaded) loadGroupData();
       }
     }
@@ -4980,7 +5000,7 @@ view.addEventListener('click', async e => {
       ui.onlineSubView = 'leaderboard';
       render();
       window.scrollTo(0, 0);
-      if (authState.authenticated) loadLeaderboard();
+      if (authState.authenticated) loadLeaderboard({ force: rankState.leaderboard.length <= 1 });
       return;
     }
     if (t.id === 'lb-refresh') {

@@ -892,7 +892,7 @@ CREATE TABLE IF NOT EXISTS public.user_ranks (
 );
 
 CREATE INDEX IF NOT EXISTS idx_user_ranks_leaderboard
-  ON public.user_ranks (rank_points DESC, scored_workouts DESC, updated_at ASC);
+  ON public.user_ranks (rank_points DESC, scored_workouts DESC, display_name ASC, updated_at ASC);
 
 ALTER TABLE public.user_ranks ENABLE ROW LEVEL SECURITY;
 
@@ -901,7 +901,8 @@ GRANT SELECT ON TABLE public.user_ranks TO authenticated;
 DROP POLICY IF EXISTS "user_ranks_select_authenticated" ON public.user_ranks;
 CREATE POLICY "user_ranks_select_authenticated" ON public.user_ranks
   FOR SELECT
-  USING (auth.uid() IS NOT NULL);
+  TO authenticated
+  USING (true);
 
 CREATE OR REPLACE FUNCTION public.recalculate_user_rank(p_user_id uuid)
 RETURNS public.user_ranks

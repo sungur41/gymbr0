@@ -1304,21 +1304,39 @@ window.DataLayer = (function () {
 
   async function fetchGlobalLeaderboard(limit) {
     const client = getClient();
+    const { data: sessData, error: sessErr } = await client.auth.getSession();
+    if (sessErr || !sessData || !sessData.session || !sessData.session.access_token) {
+      const authErr = new Error('Oturum doğrulanamadı. Global sıralama için giriş yap.');
+      authErr.code = 'AUTH';
+      throw authErr;
+    }
+
     const maxRows =
       typeof limit === 'number' && Number.isFinite(limit) && limit > 0
         ? Math.min(500, Math.round(limit))
-        : 100;
+        : 500;
 
-    const { data, error } = await client
+    const { data, count, error } = await client
       .from('user_ranks')
-      .select('user_id, display_name, rank_points, rank_tier, scored_workouts, pr_count, weekly_bonuses, updated_at')
+      .select('user_id, display_name, rank_points, rank_tier, scored_workouts, pr_count, weekly_bonuses, updated_at', { count: 'exact' })
       .order('rank_points', { ascending: false })
       .order('scored_workouts', { ascending: false })
+      .order('display_name', { ascending: true })
       .order('updated_at', { ascending: true })
       .limit(maxRows);
 
-    if (error) throw error;
-    return data || [];
+    if (error) {
+      console.warn('[DataLayer.fetchGlobalLeaderboard] error:', error);
+      throw error;
+    }
+
+    const rows = Array.isArray(data) ? data : [];
+    const totalCount =
+      typeof count === 'number' && Number.isFinite(count)
+        ? Math.max(count, rows.length)
+        : rows.length;
+
+    return { rows: rows, totalCount: totalCount };
   }
 
   return {

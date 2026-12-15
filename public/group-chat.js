@@ -652,11 +652,22 @@ window.GroupChatUI = (function () {
           pts: fmtNum(myPts)
         });
 
+    const totalCount = Math.max(Number(rs.totalCount) || 0, rows.length);
+    const totalBadgeHtml =
+      auth.authenticated && (rs.loaded || totalCount > 0)
+        ? '<span class="lb-total-pill">' +
+            esc(t(ctx, 'lbTotalUsers', 'Toplam {n} Kullanıcı', 'Total {n} Users', { n: fmtNum(totalCount) })) +
+          '</span>'
+        : '';
+
     const fixedTopHtml =
       '<div class="lb-fixed-top">' +
         '<div class="lb-head">' +
           '<div class="lb-head-text">' +
-            '<h2 class="lb-title">' + esc(t(ctx, 'lbTitle', 'Global Lime Sıralaması', 'Global Lime Leaderboard')) + '</h2>' +
+            '<div class="lb-title-row">' +
+              '<h2 class="lb-title">' + esc(t(ctx, 'lbTitle', 'Global Lime Sıralaması', 'Global Lime Leaderboard')) + '</h2>' +
+              totalBadgeHtml +
+            '</div>' +
             '<p class="lb-desc">' + esc(t(ctx, 'lbSub', 'Antrenman hacmi, PR ve haftalık seri puanları', 'Workout volume, PRs & weekly streak points')) + '</p>' +
           '</div>' +
           '<div class="lb-my-actions">' +
@@ -686,7 +697,9 @@ window.GroupChatUI = (function () {
     } else {
       const youWord = t(ctx, 'youLabel', 'Sen', 'You');
       const workoutsWord = t(ctx, 'lbWorkoutsUnit', 'antrenman', 'workouts');
+      const errBannerHtml = rs.error ? '<div class="lb-err-bar">' + esc(rs.error) + '</div>' : '';
       bodyHtml =
+        errBannerHtml +
         '<div class="lb-list">' +
           rows.map(function (row, idx) {
             const pos = idx + 1;
