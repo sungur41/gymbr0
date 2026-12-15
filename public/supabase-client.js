@@ -2,6 +2,8 @@
   'use strict';
 
   var STORAGE_KEY = 'gymbr0_sb_auth';
+  var CONFIG_CACHE_KEY = 'gymbr0_sb_cfg_v1';
+  var CONFIG_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
   var client = null;
   var currentConfig = { url: '', anonKey: '' };
@@ -21,6 +23,44 @@
     return { url: url, anonKey: anonKey };
   }
 
+  function readCachedConfig() {
+    try {
+      if (!global.localStorage) return null;
+      var raw = global.localStorage.getItem(CONFIG_CACHE_KEY);
+      if (!raw) return null;
+      var parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return null;
+      var url = cleanStr(parsed.url);
+      var anonKey = cleanStr(parsed.anonKey);
+      var cachedAt = Number(parsed.cachedAt);
+      if (!url || !anonKey || !Number.isFinite(cachedAt)) return null;
+      if (Date.now() - cachedAt > CONFIG_CACHE_TTL_MS) return null;
+      return { url: url, anonKey: anonKey };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function writeCachedConfig(url, anonKey) {
+    try {
+      if (!global.localStorage) return;
+      global.localStorage.setItem(
+        CONFIG_CACHE_KEY,
+        JSON.stringify({ url: url, anonKey: anonKey, cachedAt: Date.now() })
+      );
+    } catch (_) {
+      // ignore storage errors
+    }
+  }
+
+  function clearCachedConfig() {
+    try {
+      if (global.localStorage) global.localStorage.removeItem(CONFIG_CACHE_KEY);
+    } catch (_) {
+      // ignore storage errors
+    }
+  }
+
   async function fetchRemoteConfig() {
     var controller =
       typeof global.AbortController === 'function' ? new global.AbortController() : null;
@@ -34,7 +74,6 @@
         typeof global.getApiUrl === 'function' ? global.getApiUrl('/api/config') : '/api/config';
       var fetchOpts = {
         method: 'GET',
-        cache: 'no-store',
         headers: { Accept: 'application/json' },
       };
       if (controller) {
@@ -46,6 +85,7 @@
       var url = cleanStr(data && data.supabaseUrl);
       var anonKey = cleanStr(data && data.supabaseAnonKey);
       if (!url || !anonKey) return null;
+      writeCachedConfig(url, anonKey);
       return { url: url, anonKey: anonKey };
     } catch (_) {
       return null;
@@ -83,7 +123,13 @@
     if (initPromise) return initPromise;
 
     initPromise = (async function () {
-      var cfg = readInlineConfig();
+      var inlineCfg = readInlineConfig();
+      var usedCache = false;
+      var cfg = inlineCfg;
+      if (!cfg) {
+        cfg = readCachedConfig();
+        usedCache = Boolean(cfg);
+      }
       if (!cfg) {
         cfg = await fetchRemoteConfig();
       }
@@ -93,8 +139,7 @@
         return null;
       }
 
-      currentConfig = { url: cfg.url, anonKey: cfg.anonKey };
-      client = global.supabase.createClient(cfg.url, cfg.anonKey, {
+      var clientOpts = {
         auth: {
           storage: global.localStorage,
           storageKey: STORAGE_KEY,
@@ -103,7 +148,27 @@
           detectSessionInUrl: true,
           flowType: 'pkce',
         },
-      });
+      };
+
+      try {
+        currentConfig = { url: cfg.url, anonKey: cfg.anonKey };
+        client = global.supabase.createClient(cfg.url, cfg.anonKey, clientOpts);
+      } catch (err) {
+        if (usedCache) {
+          clearCachedConfig();
+          cfg = await fetchRemoteConfig();
+          if (cfg) {
+            currentConfig = { url: cfg.url, anonKey: cfg.anonKey };
+            client = global.supabase.createClient(cfg.url, cfg.anonKey, clientOpts);
+          } else {
+            currentConfig = { url: '', anonKey: '' };
+            client = null;
+            return null;
+          }
+        } else {
+          throw err;
+        }
+      }
 
       flushPendingListeners();
       return client;

@@ -1,4 +1,4 @@
-import type { Env } from "../types";
+import type { Env, WorkerExecutionContext } from "../types";
 import {
   GeminiError,
   generateGeminiJson,
@@ -11,24 +11,7 @@ import {
   sanitizeProgram,
   unauthorizedResponse,
 } from "../lib/supabase-server";
-
-const COOLDOWN_MS = 10_000;
-const userCooldowns = new Map<string, number>();
-
-function checkAndMarkCooldown(userId: string): boolean {
-  const now = Date.now();
-  const last = userCooldowns.get(userId);
-  if (last !== undefined && now - last < COOLDOWN_MS) {
-    return false;
-  }
-  if (userCooldowns.size > 500) {
-    for (const [uid, ts] of userCooldowns) {
-      if (now - ts >= COOLDOWN_MS) userCooldowns.delete(uid);
-    }
-  }
-  userCooldowns.set(userId, now);
-  return true;
-}
+import { checkRateLimit } from "../lib/rate-limit";
 
 const SYSTEM_PROMPT_TR = `Sen pratik, anlaşılır ve destekleyici bir antrenman koçusun. Görevin kullanıcının yazdığı antrenman programını veya hedefini temiz, yapılandırılmış bir JSON programına çevirmektir.
 
@@ -123,7 +106,11 @@ interface ProfileRow {
   weight_kg: number | null;
 }
 
-export async function handleGenerateProgram(req: Request, env: Env): Promise<Response> {
+export async function handleGenerateProgram(
+  req: Request,
+  env: Env,
+  execCtx?: WorkerExecutionContext
+): Promise<Response> {
   if (req.method !== "POST") {
     return jsonResponse({ error: "Bu istek yöntemi desteklenmiyor." }, 405);
   }
@@ -134,7 +121,6 @@ export async function handleGenerateProgram(req: Request, env: Env): Promise<Res
   const { supabase, user } = ctx;
   const uid = encodeURIComponent(user.id);
   let isEn = false;
-  let cooldownMarked = false;
 
   try {
     let rawParsed: unknown;
@@ -181,17 +167,41 @@ export async function handleGenerateProgram(req: Request, env: Env): Promise<Res
       );
     }
 
-    if (!checkAndMarkCooldown(user.id)) {
+    const minLimit = await checkRateLimit({
+      key: `genprog:m:${user.id}`,
+      limit: 2,
+      windowSec: 60,
+      ctx: execCtx,
+    });
+    if (!minLimit.allowed) {
       return jsonResponse(
         {
           error: isEn
-            ? "Please wait 10 seconds before generating another program."
-            : "Yeni program oluşturmadan önce 10 saniye bekle.",
+            ? "Too many program requests. Please wait a minute and try again."
+            : "Çok sık program isteği gönderdin. Lütfen 1 dakika bekleyip tekrar dene.",
         },
-        429
+        429,
+        { "retry-after": String(minLimit.retryAfterSec) }
       );
     }
-    cooldownMarked = true;
+
+    const hourLimit = await checkRateLimit({
+      key: `genprog:h:${user.id}`,
+      limit: 10,
+      windowSec: 3600,
+      ctx: execCtx,
+    });
+    if (!hourLimit.allowed) {
+      return jsonResponse(
+        {
+          error: isEn
+            ? "Hourly AI program generator limit reached. Please try again later."
+            : "Saatlik AI program oluşturma limitine ulaştın. Biraz sonra tekrar dene.",
+        },
+        429,
+        { "retry-after": String(hourLimit.retryAfterSec) }
+      );
+    }
 
     const { data: profileRows, error: profErr } = await supabase.select<ProfileRow>(
       "profiles",
@@ -237,7 +247,6 @@ export async function handleGenerateProgram(req: Request, env: Env): Promise<Res
     try {
       parsed = extractJson(rawText);
     } catch {
-      userCooldowns.delete(user.id);
       return jsonResponse(
         {
           error: isEn
@@ -250,7 +259,6 @@ export async function handleGenerateProgram(req: Request, env: Env): Promise<Res
 
     const sanitized = sanitizeProgram(parsed);
     if (!sanitized) {
-      userCooldowns.delete(user.id);
       return jsonResponse(
         {
           error: isEn
@@ -263,9 +271,6 @@ export async function handleGenerateProgram(req: Request, env: Env): Promise<Res
 
     return jsonResponse({ program: sanitized, model });
   } catch (err) {
-    if (cooldownMarked) {
-      userCooldowns.delete(user.id);
-    }
     if (err instanceof GeminiError) {
       const friendly = toUserFriendlyError(err, isEn);
       return jsonResponse({ error: friendly.message }, friendly.status);

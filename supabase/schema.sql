@@ -1121,6 +1121,19 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 BEGIN
+  IF TG_OP = 'UPDATE' AND OLD.weight_kg IS NOT DISTINCT FROM NEW.weight_kg THEN
+    UPDATE public.user_ranks
+    SET
+      display_name = COALESCE(NULLIF(BTRIM(NEW.display_name), ''), display_name),
+      updated_at = NOW()
+    WHERE user_id = NEW.id;
+
+    IF NOT FOUND THEN
+      PERFORM public.recalculate_user_rank(NEW.id);
+    END IF;
+    RETURN NEW;
+  END IF;
+
   PERFORM public.recalculate_user_rank(NEW.id);
   RETURN NEW;
 END;

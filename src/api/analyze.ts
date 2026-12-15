@@ -10,6 +10,7 @@ import {
   resolveSupabaseContext,
   unauthorizedResponse,
 } from "../lib/supabase-server";
+import { checkRateLimit } from "../lib/rate-limit";
 
 const SYSTEM_PROMPT_TR = `Sen kullanıcının samimi, destekleyici ve dürüst kişisel antrenman koçusun.
 
@@ -312,16 +313,53 @@ export async function handleAnalyze(
     const recent = recentRows[0] ?? null;
     if (recent?.updated_at) {
       const secs = Math.floor((Date.now() - new Date(recent.updated_at).getTime()) / 1000);
-      if (secs >= 0 && secs < 20) {
+      if (secs >= 0 && secs < 30) {
         return jsonResponse(
           {
             error: isEn
-              ? "Please wait 20 seconds before running another analysis."
-              : "Yeni analiz için lütfen 20 saniye bekle.",
+              ? "Please wait 30 seconds before running another analysis."
+              : "Yeni analiz için lütfen 30 saniye bekle.",
           },
-          429
+          429,
+          { "retry-after": String(30 - secs) }
         );
       }
+    }
+
+    const hourLimit = await checkRateLimit({
+      key: `analyze:h:${user.id}`,
+      limit: 12,
+      windowSec: 3600,
+      ctx,
+    });
+    if (!hourLimit.allowed) {
+      return jsonResponse(
+        {
+          error: isEn
+            ? "Hourly AI analysis limit reached. Please try again later."
+            : "Saatlik AI analiz limitine ulaştın. Biraz sonra tekrar dene.",
+        },
+        429,
+        { "retry-after": String(hourLimit.retryAfterSec) }
+      );
+    }
+
+    const dayLimit = await checkRateLimit({
+      key: `analyze:d:${user.id}`,
+      limit: 30,
+      windowSec: 86400,
+      ctx,
+    });
+    if (!dayLimit.allowed) {
+      return jsonResponse(
+        {
+          error: isEn
+            ? "Daily AI analysis limit reached. Please try again tomorrow."
+            : "Günlük AI analiz limitine ulaştın. Yarın tekrar dene.",
+        },
+        429,
+        { "retry-after": String(dayLimit.retryAfterSec) }
+      );
     }
 
     const sixtyDaysAgo = new Date(Date.now() - 60 * 86_400_000).toISOString().slice(0, 10);

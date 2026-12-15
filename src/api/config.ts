@@ -21,7 +21,7 @@ export function handleConfig(req: Request, env: Env): Response {
     return jsonResponse(
       { supabaseUrl, supabaseAnonKey },
       200,
-      { "cache-control": "public, max-age=300, stale-while-revalidate=600" }
+      { "cache-control": "public, max-age=3600, stale-while-revalidate=86400" }
     );
   } catch {
     return jsonResponse(

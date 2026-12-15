@@ -1,4 +1,5 @@
 const STATIC_ALLOWED_ORIGINS = new Set([
+  "https://gymbr0.antrenman-app.workers.dev",
   "capacitor://localhost",
   "ionic://localhost",
   "https://localhost",
@@ -6,14 +7,12 @@ const STATIC_ALLOWED_ORIGINS = new Set([
 ]);
 
 const LOCALHOST_PORT_RE = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i;
-const WORKERS_DEV_RE = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.workers\.dev$/i;
 
 export function isAllowedOrigin(origin: string, requestOrigin: string): boolean {
   if (!origin) return false;
   if (origin === requestOrigin) return true;
   if (STATIC_ALLOWED_ORIGINS.has(origin)) return true;
   if (LOCALHOST_PORT_RE.test(origin)) return true;
-  if (WORKERS_DEV_RE.test(origin)) return true;
   return false;
 }
 

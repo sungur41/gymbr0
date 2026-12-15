@@ -1570,6 +1570,7 @@ let copiedProgFeedIds = new Set((store.get('at2_copied_progs', []) || []).map(St
 let lastSessionUuidMap = Object.create(null);
 let syncPromise = null;
 let syncQueued = false;
+let syncQueuedMode = null;
 let toastTimer = null;
 let sessionTimerId = null;
 let pendingRestTimer = null;
@@ -2545,7 +2546,7 @@ function saveWalkEntry(dateStr, rawDistance, feeling, shouldShare, tempo) {
   render();
   showToast(tr('walkSavedToast'));
 
-  syncWithDb().then(async () => {
+  syncWithDb({ pushOnly: true }).then(async () => {
     if (doShare && groupState.group && authState.user && window.DataLayer) {
       try {
         const senderName = profile.displayName || authState.user.name || authState.user.email || tr('groupMemberFallback');
@@ -2573,7 +2574,7 @@ function removeWalkEntry(dateStr) {
   renderModal();
   render();
   showToast(tr('walkDeletedToast'));
-  syncWithDb();
+  syncWithDb({ pushOnly: true });
 }
 
 /* ================= AI KOÇ ANALİZİ ================= */
@@ -2634,7 +2635,7 @@ async function runAiAnalysis() {
   aiError = '';
   render();
 
-  if (pendingCount() > 0) await syncWithDb();
+  if (pendingCount() > 0) await syncWithDb({ pushOnly: true });
 
   const bodyEl = $('#ai-body');
   const metaEl = $('#ai-meta');
@@ -2822,24 +2823,29 @@ function updateSyncUI() {
 
 function syncWithDb(opts) {
   const force = !!(opts && opts.force);
+  const pushOnly = !!(opts && opts.pushOnly);
   if (syncPromise) {
     if (force) {
       syncQueued = true;
-      return syncPromise.then(() => syncWithDb());
+      syncQueuedMode = (!pushOnly || syncQueuedMode === 'full') ? 'full' : 'push';
+      return syncPromise.then(() => syncPromise || undefined);
     }
     return syncPromise;
   }
-  syncPromise = _runSyncWithDb().finally(() => {
+  syncPromise = _runSyncWithDb({ pushOnly }).finally(() => {
     syncPromise = null;
     if (syncQueued) {
+      const nextMode = syncQueuedMode || 'full';
       syncQueued = false;
-      syncWithDb();
+      syncQueuedMode = null;
+      syncWithDb({ pushOnly: nextMode === 'push' });
     }
   });
   return syncPromise;
 }
 
-async function _runSyncWithDb() {
+async function _runSyncWithDb(opts) {
+  const pushOnly = !!(opts && opts.pushOnly);
   syncState.status = 'syncing';
   updateSyncUI();
 
@@ -2866,7 +2872,8 @@ async function _runSyncWithDb() {
     const userObj = mapSbUser(sess.user);
     const uid = userObj.id;
     const lastUid = store.get('at2_last_uid', null);
-    if (lastUid && uid && lastUid !== uid) {
+    const accountSwitched = Boolean(lastUid && uid && lastUid !== uid);
+    if (accountSwitched) {
       resetLocalUserData();
     }
     if (uid) store.set('at2_last_uid', uid);
@@ -2945,6 +2952,13 @@ async function _runSyncWithDb() {
       const addedSet = new Set(dateList);
       pendingWalkAdds = pendingWalkAdds.filter(x => !addedSet.has(String(typeof x === 'string' ? x : (x && x.date) || '').slice(0, 10)));
       saveQueue();
+    }
+
+    if (pushOnly && syncState.lastSync && !accountSwitched) {
+      syncState.status = 'ok';
+      syncState.lastSync = Date.now();
+      updateSyncUI();
+      return;
     }
 
     const remote = await dl.loadAllUserData(uid);
@@ -3084,7 +3098,7 @@ function addOrSaveProgram(progObj, setActive, existingId) {
   if (!pendingProgUpserts.includes(id)) pendingProgUpserts.push(id);
   pendingProgDeletes = pendingProgDeletes.filter(x => x !== id);
   saveQueue();
-  syncWithDb();
+  syncWithDb({ pushOnly: true });
   return id;
 }
 
@@ -3104,7 +3118,7 @@ function switchActiveProgram(id) {
   pendingProgActivate = id;
   saveQueue();
   render();
-  syncWithDb();
+  syncWithDb({ pushOnly: true });
 }
 
 function deleteProgramById(id) {
@@ -3127,7 +3141,7 @@ function deleteProgramById(id) {
   saveProgramsLocal();
   saveQueue();
   render();
-  syncWithDb();
+  syncWithDb({ pushOnly: true });
 }
 
 /* ================= ANTRENMAN ================= */
@@ -5385,7 +5399,7 @@ view.addEventListener('click', async e => {
       saveQueue();
       ui.profileMsg = tr('profileSaving');
       render();
-      await syncWithDb({ force: true });
+      await syncWithDb({ force: true, pushOnly: true });
       refreshMyRankSilent();
       ui.profileMsg = syncState.status === 'ok' ? tr('profileSavedSync') : tr('profileSavedLocal');
       render();
@@ -5496,7 +5510,7 @@ view.addEventListener('click', async e => {
                   saveProfileLocal();
                   pendingProfile = true;
                   saveQueue();
-                  syncWithDb();
+                  syncWithDb({ pushOnly: true });
                 }
                 authState.mode = 'login';
                 const needsOnb = !onboarded || programs.length === 0;
@@ -5895,12 +5909,16 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('focus', () => {
   if (groupUnsub && typeof groupUnsub.track === 'function') groupUnsub.track();
-  if (authState.authenticated) catchUpGroupFeed({ includeMembers: true });
+  if (authState.authenticated && ui.tab === 'group' && (Date.now() - lastGroupCatchupAt >= 35000)) {
+    catchUpGroupFeed({ includeMembers: true });
+  }
 });
 window.addEventListener('pageshow', () => {
   updateSessionTimersDOM();
   if (groupUnsub && typeof groupUnsub.track === 'function') groupUnsub.track();
-  if (authState.authenticated) catchUpGroupFeed({ includeMembers: true });
+  if (authState.authenticated && ui.tab === 'group' && (Date.now() - lastGroupCatchupAt >= 35000)) {
+    catchUpGroupFeed({ includeMembers: true });
+  }
 });
 window.addEventListener('pagehide', () => {
   commitRestTimerIfPending();

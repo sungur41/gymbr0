@@ -29,10 +29,10 @@ export default {
             response = await handleAnalyze(request, env, ctx);
             break;
           case "/api/generate-program":
-            response = await handleGenerateProgram(request, env);
+            response = await handleGenerateProgram(request, env, ctx);
             break;
           case "/api/gifs":
-            response = await handleGifs(request, env);
+            response = await handleGifs(request, env, ctx);
             break;
           default:
             response = jsonResponse(

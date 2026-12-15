@@ -93,16 +93,17 @@ window.DataLayer = (function () {
   async function fetchSetsForSessions(client, sessionIds) {
     if (!sessionIds.length) return [];
     const chunks = chunkArray(sessionIds, 50);
-    const allSets = [];
     const pageSize = 1000;
+    const CONCURRENCY = 4;
 
-    for (let c = 0; c < chunks.length; c++) {
+    async function fetchChunk(chunk) {
+      const rowsOut = [];
       let from = 0;
       while (true) {
         const { data, error } = await client
           .from('workout_sets')
           .select('session_id, exercise_id, exercise_name, set_index, weight_kg, reps')
-          .in('session_id', chunks[c])
+          .in('session_id', chunk)
           .order('session_id', { ascending: true })
           .order('exercise_id', { ascending: true })
           .order('set_index', { ascending: true })
@@ -110,9 +111,22 @@ window.DataLayer = (function () {
 
         if (error) throw error;
         const rows = data || [];
-        for (let i = 0; i < rows.length; i++) allSets.push(rows[i]);
+        for (let i = 0; i < rows.length; i++) rowsOut.push(rows[i]);
         if (rows.length < pageSize) break;
         from += pageSize;
+      }
+      return rowsOut;
+    }
+
+    const allSets = [];
+    for (let i = 0; i < chunks.length; i += CONCURRENCY) {
+      const batch = chunks.slice(i, i + CONCURRENCY);
+      const batchResults = await Promise.all(batch.map(fetchChunk));
+      for (let b = 0; b < batchResults.length; b++) {
+        const chunkRows = batchResults[b];
+        for (let r = 0; r < chunkRows.length; r++) {
+          allSets.push(chunkRows[r]);
+        }
       }
     }
     return allSets;
