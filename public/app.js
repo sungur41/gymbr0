@@ -419,6 +419,7 @@ function resetLocalUserData() {
   clearTimeout(saveActiveTimer);
   saveActiveTimer = null;
   activeSaveDirty = false;
+  if (typeof clearPendingRestTrigger === 'function') clearPendingRestTrigger();
   sessions = [];
   invalidateSessionCaches();
   walks = [];
@@ -595,6 +596,9 @@ const I18N = {
     backBtnTitle: 'Geri dön (verin silinmez)',
     backAria: 'Geri dön',
     workoutVol: 'Antrenman hacmi',
+    restLabel: 'Dinlenme',
+    restResetTitle: 'Dinlenme sayacını sıfırla',
+    restStartTitle: 'Dinlenme sayacını başlat',
     setsProgress: '{sets} / {total} set · {ex} hareket',
     setsWord: 'set',
     finishBtn: 'Antrenmanı bitir',
@@ -945,6 +949,9 @@ const I18N = {
     backBtnTitle: 'Go back (progress kept)',
     backAria: 'Go back',
     workoutVol: 'Session volume',
+    restLabel: 'Rest',
+    restResetTitle: 'Reset rest timer',
+    restStartTitle: 'Start rest timer',
     setsProgress: '{sets} / {total} sets · {ex} exercises',
     setsWord: 'sets',
     finishBtn: 'Finish workout',
@@ -1386,6 +1393,8 @@ let syncPromise = null;
 let syncQueued = false;
 let toastTimer = null;
 let sessionTimerId = null;
+let pendingRestTimer = null;
+let pendingRestSetKey = null;
 let userPickedDay = false;
 
 function formatElapsed(startedAt) {
@@ -1397,6 +1406,65 @@ function formatElapsed(startedAt) {
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
 }
 
+function clearPendingRestTrigger() {
+  if (pendingRestTimer) {
+    clearTimeout(pendingRestTimer);
+    pendingRestTimer = null;
+  }
+  pendingRestSetKey = null;
+}
+
+function updateRestTimerUI() {
+  const btn = $('#rest-timer-btn');
+  const valEl = $('#rest-timer');
+  const started = active && Number(active.restStartedAt) > 0 ? Number(active.restStartedAt) : null;
+  if (valEl) valEl.textContent = started ? formatElapsed(started) : '00:00';
+  if (btn) {
+    btn.classList.toggle('active', !!started);
+    const title = started ? tr('restResetTitle') : tr('restStartTitle');
+    btn.setAttribute('aria-label', title);
+    btn.setAttribute('title', title);
+  }
+}
+
+function startRestTimer() {
+  if (!active) return;
+  clearPendingRestTrigger();
+  active.restStartedAt = Date.now();
+  saveActive();
+  updateRestTimerUI();
+}
+
+function stopRestTimer() {
+  if (!active) return;
+  clearPendingRestTrigger();
+  active.restStartedAt = null;
+  saveActive();
+  updateRestTimerUI();
+}
+
+function commitRestTimerIfPending(expectedKey) {
+  if (!active || !pendingRestSetKey) return;
+  if (expectedKey && pendingRestSetKey !== expectedKey) return;
+  const key = pendingRestSetKey;
+  clearPendingRestTrigger();
+  const sep = key.lastIndexOf(':');
+  if (sep < 0) return;
+  const exId = key.slice(0, sep);
+  const idx = Number(key.slice(sep + 1));
+  const entry = active.sets && active.sets[exId] && active.sets[exId][idx];
+  if (entry && num(entry.r) > 0) {
+    startRestTimer();
+  }
+}
+
+function updateSessionTimersDOM() {
+  if (!(ui.tab === 'workout' && active && ui.inSession)) return;
+  const el = $('#sess-timer');
+  if (el) el.textContent = formatElapsed(active.startedAt);
+  updateRestTimerUI();
+}
+
 function syncSessionTimer() {
   const activeSession = ui.tab === 'workout' && active && ui.inSession;
   if (!activeSession) {
@@ -1404,6 +1472,7 @@ function syncSessionTimer() {
       clearInterval(sessionTimerId);
       sessionTimerId = null;
     }
+    clearPendingRestTrigger();
     if (typeof releaseWakeLock === 'function') releaseWakeLock();
     return;
   }
@@ -1414,8 +1483,7 @@ function syncSessionTimer() {
         sessionTimerId = null;
         return;
       }
-      const el = $('#sess-timer');
-      if (el) el.textContent = formatElapsed(active.startedAt);
+      updateSessionTimersDOM();
     }, 1000);
   }
 }
@@ -2884,7 +2952,8 @@ function startWorkout() {
       sets[ex.id].push({ w: p && p.w !== undefined ? String(p.w) : '', r: '' });
     }
   });
-  active = { dayId: targetDay.id, programId: progObj.id, date: todayISO(), startedAt: Date.now(), sets };
+  clearPendingRestTrigger();
+  active = { dayId: targetDay.id, programId: progObj.id, date: todayISO(), startedAt: Date.now(), restStartedAt: null, sets };
   ui.inSession = true;
   saveActive(); render(); window.scrollTo(0, 0); keepAwake();
 }
@@ -2969,6 +3038,7 @@ function commitFinishWorkout() {
   saveSessions();
   pendingSaves.push(id);
   saveQueue();
+  clearPendingRestTrigger();
   active = null; ui.inSession = false; ui.finishModal = null; saveActive();
   releaseWakeLock();
   userPickedDay = false;
@@ -3184,15 +3254,24 @@ function renderWorkout() {
     const st = sessionStats({ sets: active.sets });
     const pct = totalSets ? Math.min(100, Math.round((st.sets / totalSets) * 100)) : 0;
     const backBtn = `<button type="button" class="circle-btn" id="back-home" aria-label="${tr('backAria')}" title="${tr('backBtnTitle')}">${IC.back}</button>`;
+    const restActive = !!(active.restStartedAt && Number(active.restStartedAt) > 0);
+    const restVal = restActive ? formatElapsed(active.restStartedAt) : '00:00';
+    const restTitle = restActive ? tr('restResetTitle') : tr('restStartTitle');
     return `<div class="sess-sticky-head">` +
       topbar(esc(day.name), `${esc(day.focus || progObj.name)} · <span class="sess-timer" id="sess-timer">${formatElapsed(active.startedAt)}</span>`, { leftBtn: backBtn }) +
-      `<div class="vol-card" data-total-sets="${totalSets}">
-        <div class="vol-fill" id="a-fill" style="width:${pct}%"></div>
-        <div class="vol-left">
-          <div class="vol-title">${tr('workoutVol')}</div>
-          <div class="vol-sub" id="s-sets">${tr('setsProgress', { sets: st.sets, total: totalSets, ex: st.ex })}</div>
+      `<div class="sess-vol-row">
+        <div class="vol-card" data-total-sets="${totalSets}">
+          <div class="vol-fill" id="a-fill" style="width:${pct}%"></div>
+          <div class="vol-left">
+            <div class="vol-title">${tr('workoutVol')}</div>
+            <div class="vol-sub" id="s-sets">${tr('setsProgress', { sets: st.sets, total: totalSets, ex: st.ex })}</div>
+          </div>
+          <div class="vol-right"><span class="vol-num" id="s-vol">${fmtNum(st.vol)}</span><span class="vol-unit">kg</span></div>
         </div>
-        <div class="vol-right"><span class="vol-num" id="s-vol">${fmtNum(st.vol)}</span><span class="vol-unit">kg</span></div>
+        <button type="button" class="rest-pill${restActive ? ' active' : ''}" id="rest-timer-btn" aria-label="${esc(restTitle)}" title="${esc(restTitle)}">
+          <span class="rest-pill-head"><span class="rest-dot" aria-hidden="true"></span><span>${esc(tr('restLabel'))}</span></span>
+          <span class="rest-val" id="rest-timer">${restVal}</span>
+        </button>
       </div>` +
     `</div>
       <div class="desk-sess-grid">
@@ -4196,6 +4275,7 @@ if (sidebarSyncBtn) {
   };
 }
 document.querySelectorAll('#tabs button[data-tab]').forEach(b => b.onclick = () => {
+  commitRestTimerIfPending();
   flushActiveSave();
   const nextTab = b.dataset.tab;
   if (nextTab === 'workout' && ui.tab === 'workout' && ui.inSession) {
@@ -4203,6 +4283,7 @@ document.querySelectorAll('#tabs button[data-tab]').forEach(b => b.onclick = () 
   }
   ui.tab = nextTab;
   if (!active || !ui.inSession || ui.tab !== 'workout') {
+    clearPendingRestTrigger();
     releaseWakeLock();
   }
   if (ui.tab === 'group') {
@@ -4235,9 +4316,18 @@ view.addEventListener('input', e => {
     const arr = active.sets[card.dataset.ex]; if (!arr) return;
     const i = +row.dataset.i;
     arr[i][t.classList.contains('w') ? 'w' : 'r'] = t.value.trim().replace(',', '.');
-    row.classList.toggle('done', !!num(arr[i].r));
-    row.classList.toggle('is-pr', isSetPR(num(arr[i].w) || 0, num(arr[i].r) || 0, bestSet(card.dataset.ex)));
+    const rValid = num(arr[i].r);
+    row.classList.toggle('done', !!rValid);
+    row.classList.toggle('is-pr', isSetPR(num(arr[i].w) || 0, rValid || 0, bestSet(card.dataset.ex)));
     saveActiveDebounced();
+    const setKey = card.dataset.ex + ':' + i;
+    if (rValid > 0) {
+      pendingRestSetKey = setKey;
+      if (pendingRestTimer) clearTimeout(pendingRestTimer);
+      pendingRestTimer = setTimeout(() => commitRestTimerIfPending(setKey), 1200);
+    } else if (pendingRestSetKey === setKey) {
+      clearPendingRestTrigger();
+    }
     const volCard = $('.vol-card[data-total-sets]');
     let totalSets = volCard ? Number(volCard.dataset.totalSets) : NaN;
     if (!Number.isFinite(totalSets)) {
@@ -4298,6 +4388,7 @@ view.addEventListener('input', e => {
 view.addEventListener('change', e => {
   const t = e.target;
   if (ui.tab === 'workout' && active && ui.inSession && (t.classList.contains('w') || t.classList.contains('r'))) {
+    commitRestTimerIfPending();
     flushActiveSave();
     return;
   }
@@ -4317,6 +4408,18 @@ view.addEventListener('change', e => {
 view.addEventListener('focusout', e => {
   const t = e.target;
   if (ui.tab === 'workout' && active && ui.inSession && t && (t.classList.contains('w') || t.classList.contains('r'))) {
+    const row = t.closest('.set');
+    const sameRow = row && e.relatedTarget && row.contains(e.relatedTarget);
+    if (!sameRow) commitRestTimerIfPending();
+    flushActiveSave();
+  }
+});
+
+view.addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return;
+  const t = e.target;
+  if (ui.tab === 'workout' && active && ui.inSession && t && (t.classList.contains('w') || t.classList.contains('r'))) {
+    commitRestTimerIfPending();
     flushActiveSave();
   }
 });
@@ -4457,7 +4560,12 @@ view.addEventListener('click', async e => {
       openProgramEditor(null);
       return;
     }
-    if (t.id === 'back-home') { flushActiveSave(); ui.inSession = false; releaseWakeLock(); render(); window.scrollTo(0, 0); return; }
+    if (t.id === 'back-home') { commitRestTimerIfPending(); flushActiveSave(); ui.inSession = false; releaseWakeLock(); render(); window.scrollTo(0, 0); return; }
+    if (t.id === 'rest-timer-btn' && active) {
+      if (active.restStartedAt) stopRestTimer();
+      else startRestTimer();
+      return;
+    }
     if (t.id === 'resume-active' && active) { ui.inSession = true; render(); window.scrollTo(0, 0); keepAwake(); return; }
     const soreChip = t.closest('[data-sore-muscle]');
     if (soreChip) {
@@ -4508,6 +4616,7 @@ view.addEventListener('click', async e => {
     if (t.id === 'finish') return openFinishModal();
     if (t.id === 'cancel') {
       if (confirm(tr('cancelConfirm'))) {
+        clearPendingRestTrigger();
         flushActiveSave();
         active = null; ui.inSession = false; saveActive(); releaseWakeLock(); render(); window.scrollTo(0, 0);
       }
@@ -5438,6 +5547,7 @@ async function keepAwake() {
 }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {
+    commitRestTimerIfPending();
     flushActiveSave();
     releaseWakeLock();
     if (groupUnsub && typeof groupUnsub.untrack === 'function') groupUnsub.untrack();
@@ -5445,6 +5555,7 @@ document.addEventListener('visibilitychange', () => {
   }
   if (document.visibilityState === 'visible') {
     keepAwake();
+    updateSessionTimersDOM();
     if (groupUnsub && typeof groupUnsub.track === 'function') groupUnsub.track();
     if (!syncState.lastSync || Date.now() - syncState.lastSync > 30000) {
       syncWithDb();
@@ -5458,10 +5569,12 @@ window.addEventListener('focus', () => {
   if (authState.authenticated) catchUpGroupFeed({ includeMembers: true });
 });
 window.addEventListener('pageshow', () => {
+  updateSessionTimersDOM();
   if (groupUnsub && typeof groupUnsub.track === 'function') groupUnsub.track();
   if (authState.authenticated) catchUpGroupFeed({ includeMembers: true });
 });
 window.addEventListener('pagehide', () => {
+  commitRestTimerIfPending();
   flushActiveSave();
   if (groupUnsub && typeof groupUnsub.untrack === 'function') groupUnsub.untrack();
 });
