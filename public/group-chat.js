@@ -565,60 +565,62 @@ window.GroupChatUI = (function () {
 
     if (!auth.authenticated) {
       return (
-        '<section class="bcard online-gate">' +
-          '<div class="online-gate-top">' +
-            '<span class="online-gate-eyebrow">' + esc(t(ctx, 'onlineGroupLabel', 'Grup', 'Group')) + '</span>' +
-          '</div>' +
-          '<h2 class="online-gate-title">' + esc(tr('groupGuestTitle')) + '</h2>' +
-          '<p class="online-gate-sub"><span id="online-gate-sub">' + esc(tr('groupGuestDesc')) + '</span></p>' +
-          '<button type="button" class="btn lime online-go-btn" id="go-profile-login">' + esc(tr('groupGuestBtn')) + '</button>' +
-        '</section>'
+        '<button type="button" class="online-gate-bar" id="online-go-login">' +
+          '<span class="online-gate-main">' +
+            '<span class="online-gate-eyebrow-row">' +
+              '<span class="online-gate-eyebrow">' + esc(t(ctx, 'onlineGroupLabel', 'Grup', 'Group')) + '</span>' +
+            '</span>' +
+            '<span class="online-gate-title">' + esc(tr('groupGuestTitle')) + '</span>' +
+            '<span class="online-gate-sub" id="online-gate-sub">' + esc(tr('groupGuestDesc')) + '</span>' +
+          '</span>' +
+          '<span class="online-gate-cta">' + esc(tr('groupGuestBtn')) + '</span>' +
+        '</button>'
       );
     }
 
     if (g.loading && !g.loaded) {
       return (
-        '<section class="bcard online-gate">' +
-          '<div class="online-gate-top">' +
-            '<span class="online-gate-eyebrow">' + esc(t(ctx, 'onlineGroupLabel', 'Grup', 'Group')) + '</span>' +
-          '</div>' +
-          '<h2 class="online-gate-title">' + esc(t(ctx, 'onlineGroupCardTitle', 'Antrenman Grubu', 'Training Group')) + '</h2>' +
-          '<p class="online-gate-sub"><span id="online-gate-sub">' + renderOnlineGateSubHtml(ctx) + '</span></p>' +
-          '<button type="button" class="btn lime online-go-btn" id="online-go-group">' +
-            esc(t(ctx, 'onlineGoGroupBtn', 'Gruba Git →', 'Open Group →')) +
-          '</button>' +
-        '</section>'
+        '<button type="button" class="online-gate-bar" id="online-go-group">' +
+          '<span class="online-gate-main">' +
+            '<span class="online-gate-eyebrow-row">' +
+              '<span class="online-gate-eyebrow">' + esc(t(ctx, 'onlineGroupLabel', 'Grup', 'Group')) + '</span>' +
+            '</span>' +
+            '<span class="online-gate-title">' + esc(t(ctx, 'onlineGroupCardTitle', 'Antrenman Grubu', 'Training Group')) + '</span>' +
+            '<span class="online-gate-sub" id="online-gate-sub">' + renderOnlineGateSubHtml(ctx) + '</span>' +
+          '</span>' +
+          '<span class="online-gate-cta">' + esc(t(ctx, 'onlineGoGroupBtn', 'Gruba Git →', 'Open Group →')) + '</span>' +
+        '</button>'
       );
     }
 
     if (!g.group) {
       return (
-        '<section class="bcard online-gate">' +
-          '<div class="online-gate-top">' +
-            '<span class="online-gate-eyebrow">' + esc(t(ctx, 'onlineGroupLabel', 'Grup', 'Group')) + '</span>' +
-          '</div>' +
-          '<h2 class="online-gate-title">' + esc(t(ctx, 'onlineNoGroupTitle', 'Grup Oluştur veya Katıl', 'Create or Join a Group')) + '</h2>' +
-          '<p class="online-gate-sub"><span id="online-gate-sub">' + renderOnlineGateSubHtml(ctx) + '</span></p>' +
-          '<button type="button" class="btn lime online-go-btn" id="online-go-group">' +
-            esc(t(ctx, 'onlineCreateJoinGroupBtn', 'Grup Oluştur / Katıl →', 'Create / Join Group →')) +
-          '</button>' +
-        '</section>'
+        '<button type="button" class="online-gate-bar" id="online-go-group">' +
+          '<span class="online-gate-main">' +
+            '<span class="online-gate-eyebrow-row">' +
+              '<span class="online-gate-eyebrow">' + esc(t(ctx, 'onlineGroupLabel', 'Grup', 'Group')) + '</span>' +
+            '</span>' +
+            '<span class="online-gate-title">' + esc(t(ctx, 'onlineNoGroupTitle', 'Grup Oluştur veya Katıl', 'Create or Join a Group')) + '</span>' +
+            '<span class="online-gate-sub" id="online-gate-sub">' + renderOnlineGateSubHtml(ctx) + '</span>' +
+          '</span>' +
+          '<span class="online-gate-cta">' + esc(t(ctx, 'onlineCreateJoinGroupBtn', 'Katıl / Oluştur →', 'Join / Create →')) + '</span>' +
+        '</button>'
       );
     }
 
     const hasUnread = Number(g.unread || 0) > 0;
     return (
-      '<section class="bcard online-gate' + (hasUnread ? ' has-unread' : '') + '">' +
-        '<div class="online-gate-top">' +
-          '<span class="online-gate-eyebrow">' + esc(t(ctx, 'onlineFeaturedGroup', 'GRUBUN', 'YOUR GROUP')) + '</span>' +
-          (hasUnread ? '<span class="online-gate-dot" aria-label="' + esc(t(ctx, 'onlineUnreadAria', 'Okunmamış mesaj', 'Unread messages')) + '"></span>' : '') +
-        '</div>' +
-        '<h2 class="online-gate-title">' + esc(g.group.name || t(ctx, 'onlineGroupLabel', 'Grup', 'Group')) + '</h2>' +
-        '<p class="online-gate-sub"><span id="online-gate-sub">' + renderOnlineGateSubHtml(ctx) + '</span></p>' +
-        '<button type="button" class="btn lime online-go-btn" id="online-go-group">' +
-          esc(t(ctx, 'onlineGoGroupBtn', 'Gruba Git →', 'Open Group →')) +
-        '</button>' +
-      '</section>'
+      '<button type="button" class="online-gate-bar' + (hasUnread ? ' has-unread' : '') + '" id="online-go-group">' +
+        '<span class="online-gate-main">' +
+          '<span class="online-gate-eyebrow-row">' +
+            '<span class="online-gate-eyebrow">' + esc(t(ctx, 'onlineFeaturedGroup', 'GRUBUN', 'YOUR GROUP')) + '</span>' +
+            (hasUnread ? '<span class="online-gate-dot" aria-label="' + esc(t(ctx, 'onlineUnreadAria', 'Okunmamış mesaj', 'Unread messages')) + '"></span>' : '') +
+          '</span>' +
+          '<span class="online-gate-title">' + esc(g.group.name || t(ctx, 'onlineGroupLabel', 'Grup', 'Group')) + '</span>' +
+          '<span class="online-gate-sub" id="online-gate-sub">' + renderOnlineGateSubHtml(ctx) + '</span>' +
+        '</span>' +
+        '<span class="online-gate-cta">' + esc(t(ctx, 'onlineGoGroupBtn', 'Gruba Git →', 'Open Group →')) + '</span>' +
+      '</button>'
     );
   }
 
@@ -650,23 +652,25 @@ window.GroupChatUI = (function () {
           pts: fmtNum(myPts)
         });
 
-    const headerHtml =
-      '<div class="lb-head">' +
-        '<div>' +
-          '<h2 class="lb-title">' + esc(t(ctx, 'lbTitle', 'Global Lime Sıralaması', 'Global Lime Leaderboard')) + '</h2>' +
-          '<p class="lb-desc">' + esc(t(ctx, 'lbSub', 'Antrenman hacmi, PR ve haftalık seri puanları', 'Workout volume, PRs & weekly streak points')) + '</p>' +
+    const fixedTopHtml =
+      '<div class="lb-fixed-top">' +
+        '<div class="lb-head">' +
+          '<div class="lb-head-text">' +
+            '<h2 class="lb-title">' + esc(t(ctx, 'lbTitle', 'Global Lime Sıralaması', 'Global Lime Leaderboard')) + '</h2>' +
+            '<p class="lb-desc">' + esc(t(ctx, 'lbSub', 'Antrenman hacmi, PR ve haftalık seri puanları', 'Workout volume, PRs & weekly streak points')) + '</p>' +
+          '</div>' +
+          '<div class="lb-my-actions">' +
+            (LR ? '<button type="button" class="lb-guide-btn" id="rank-guide-open" aria-label="' + esc(t(ctx, 'rankGuideOpen', 'Rank sistemi', 'Rank guide')) + '">?</button>' : '') +
+            '<button type="button" class="circle-btn lb-refresh-btn" id="lb-refresh" aria-label="' + esc(t(ctx, 'lbRefreshBtn', 'Yenile', 'Refresh')) + '"' + (rs.loading ? ' disabled' : '') + '>' +
+              refreshIcon +
+            '</button>' +
+          '</div>' +
         '</div>' +
-      '</div>' +
-      '<div class="lb-my-strip">' +
-        '<div class="lb-my-left">' +
-          mySvg +
-          '<span class="lb-my-txt">' + esc(myStripText) + '</span>' +
-        '</div>' +
-        '<div class="lb-my-actions">' +
-          (LR ? '<button type="button" class="lb-guide-btn" id="rank-guide-open" aria-label="' + esc(t(ctx, 'rankGuideOpen', 'Rank sistemi', 'Rank guide')) + '">?</button>' : '') +
-          '<button type="button" class="circle-btn lb-refresh-btn" id="lb-refresh" aria-label="' + esc(t(ctx, 'lbRefreshBtn', 'Yenile', 'Refresh')) + '"' + (rs.loading ? ' disabled' : '') + '>' +
-            refreshIcon +
-          '</button>' +
+        '<div class="lb-my-strip">' +
+          '<div class="lb-my-left">' +
+            mySvg +
+            '<span class="lb-my-txt">' + esc(myStripText) + '</span>' +
+          '</div>' +
         '</div>' +
       '</div>';
 
@@ -721,8 +725,10 @@ window.GroupChatUI = (function () {
 
     return (
       '<section class="bcard lb-card">' +
-        headerHtml +
-        bodyHtml +
+        fixedTopHtml +
+        '<div class="lb-scroll">' +
+          bodyHtml +
+        '</div>' +
       '</section>'
     );
   }
@@ -737,14 +743,10 @@ window.GroupChatUI = (function () {
 
     if (subView !== 'group') {
       return (
-        topbar(tr('tabGroup') || 'Online', t(ctx, 'onlineTopSub', 'Grup & Global Lime Sıralaması', 'Group & Global Lime Ranks')) +
-        '<div class="online-desk-layout">' +
-          '<div class="online-desk-side">' +
-            renderOnlineGatewayCard(ctx) +
-          '</div>' +
-          '<div class="online-desk-main">' +
-            renderLeaderboardCard(ctx) +
-          '</div>' +
+        topbar(tr('tabGroup') || 'Online', t(ctx, 'onlineTopSub', 'Global Lime Sıralaması & Grup', 'Global Lime Ranks & Group')) +
+        '<div class="online-hub">' +
+          renderLeaderboardCard(ctx) +
+          renderOnlineGatewayCard(ctx) +
         '</div>'
       );
     }

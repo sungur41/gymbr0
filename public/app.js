@@ -4124,7 +4124,7 @@ function syncBodyScrollLock() {
   if (open && !scrollLockState.locked) {
     scrollLockState.scrollY = window.scrollY || window.pageYOffset || 0;
     const saved = [];
-    ['#chat-feed', '.grp-desk-aside'].forEach(sel => {
+    ['#chat-feed', '.grp-desk-aside', '.lb-scroll'].forEach(sel => {
       const el = document.querySelector(sel);
       if (el && el.scrollHeight > el.clientHeight) {
         saved.push({ sel, top: el.scrollTop });
@@ -4392,6 +4392,9 @@ function render() {
     settings: renderSettings,
     profile: renderProfile
   })[ui.tab]();
+  const isOnlineHub = ui.tab === 'group' && ui.onlineSubView !== 'group';
+  document.documentElement.classList.toggle('online-hub-mode', isOnlineHub);
+  document.body.classList.toggle('online-hub-mode', isOnlineHub);
   syncBodyScrollLock();
   const navLabels = {
     workout: tr('tabWorkout'),
@@ -4736,7 +4739,7 @@ view.addEventListener('click', async e => {
     else syncWithDb();
     return;
   }
-  if (t.id === 'go-profile-login') {
+  if (t.id === 'go-profile-login' || t.id === 'online-go-login') {
     ui.tab = 'profile';
     render(); window.scrollTo(0, 0);
     return;
