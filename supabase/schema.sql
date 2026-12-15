@@ -875,3 +875,287 @@ BEGIN
 EXCEPTION
   WHEN duplicate_object OR undefined_object THEN NULL;
 END $$;
+
+-- ============================================================================
+-- 7. LIME RANK SYSTEM
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS public.user_ranks (
+  user_id UUID PRIMARY KEY REFERENCES public.profiles(id) ON DELETE CASCADE,
+  display_name TEXT NOT NULL DEFAULT '',
+  rank_points INTEGER NOT NULL DEFAULT 0 CHECK (rank_points >= 0),
+  rank_tier SMALLINT NOT NULL DEFAULT 1 CHECK (rank_tier >= 1 AND rank_tier <= 6),
+  scored_workouts INTEGER NOT NULL DEFAULT 0 CHECK (scored_workouts >= 0),
+  pr_count INTEGER NOT NULL DEFAULT 0 CHECK (pr_count >= 0),
+  weekly_bonuses INTEGER NOT NULL DEFAULT 0 CHECK (weekly_bonuses >= 0),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_ranks_leaderboard
+  ON public.user_ranks (rank_points DESC, scored_workouts DESC, updated_at ASC);
+
+ALTER TABLE public.user_ranks ENABLE ROW LEVEL SECURITY;
+
+GRANT SELECT ON TABLE public.user_ranks TO authenticated;
+
+DROP POLICY IF EXISTS "user_ranks_select_authenticated" ON public.user_ranks;
+CREATE POLICY "user_ranks_select_authenticated" ON public.user_ranks
+  FOR SELECT
+  USING (auth.uid() IS NOT NULL);
+
+CREATE OR REPLACE FUNCTION public.recalculate_user_rank(p_user_id uuid)
+RETURNS public.user_ranks
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_display_name TEXT;
+  v_weight NUMERIC;
+  v_sess RECORD;
+  v_ex RECORD;
+  v_best_map JSONB := '{}'::jsonb;
+  v_week_map JSONB := '{}'::jsonb;
+  v_prev_1rm NUMERIC;
+  v_sess_prs INTEGER;
+  v_week_key TEXT;
+  v_week_cnt INTEGER;
+  v_total_pts NUMERIC := 0;
+  v_scored_workouts INTEGER := 0;
+  v_pr_count INTEGER := 0;
+  v_weekly_bonuses INTEGER := 0;
+  v_rank_points INTEGER := 0;
+  v_rank_tier SMALLINT := 1;
+  v_result public.user_ranks%ROWTYPE;
+BEGIN
+  IF p_user_id IS NULL THEN
+    RETURN NULL;
+  END IF;
+
+  SELECT
+    COALESCE(
+      NULLIF(TRIM(display_name), ''),
+      NULLIF(split_part(LOWER(COALESCE(email, '')), '@', 1), ''),
+      'Sporcu'
+    ),
+    CASE
+      WHEN weight_kg IS NOT NULL AND weight_kg >= 25 THEN weight_kg::NUMERIC
+      ELSE 80::NUMERIC
+    END
+  INTO v_display_name, v_weight
+  FROM public.profiles
+  WHERE id = p_user_id;
+
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+
+  FOR v_sess IN
+    WITH session_stats AS (
+      SELECT
+        s.id,
+        s.workout_date,
+        s.created_at,
+        COUNT(ws.id) FILTER (WHERE ws.reps > 0)::INTEGER AS valid_sets,
+        COALESCE(SUM(GREATEST(COALESCE(ws.weight_kg, 0), 0) * ws.reps) FILTER (WHERE ws.reps > 0), 0)::NUMERIC AS volume_kg
+      FROM public.workout_sessions s
+      LEFT JOIN public.workout_sets ws ON ws.session_id = s.id
+      WHERE s.user_id = p_user_id
+      GROUP BY s.id, s.workout_date, s.created_at
+    ),
+    eligible AS (
+      SELECT
+        id,
+        workout_date,
+        created_at,
+        (
+          20.0
+          + LEAST(35, valid_sets)::NUMERIC * 1.5
+          + LEAST(45.0, (volume_kg / v_weight) * 0.25)
+        )::NUMERIC AS base_pts
+      FROM session_stats
+      WHERE valid_sets >= 6
+    ),
+    daily_best AS (
+      SELECT
+        id,
+        workout_date,
+        created_at,
+        base_pts,
+        ROW_NUMBER() OVER (
+          PARTITION BY workout_date
+          ORDER BY base_pts DESC, created_at ASC, id ASC
+        ) AS rn
+      FROM eligible
+    )
+    SELECT id, workout_date, created_at, base_pts
+    FROM daily_best
+    WHERE rn = 1
+    ORDER BY workout_date ASC, created_at ASC, id ASC
+  LOOP
+    v_scored_workouts := v_scored_workouts + 1;
+    v_sess_prs := 0;
+
+    FOR v_ex IN
+      SELECT
+        COALESCE(
+          NULLIF(LOWER(TRIM(COALESCE(NULLIF(TRIM(ws.exercise_name), ''), ws.exercise_id))), ''),
+          'ex'
+        ) AS ex_key,
+        MAX(ws.weight_kg * (1.0 + LEAST(ws.reps, 30)::NUMERIC / 30.0))::NUMERIC AS max_1rm
+      FROM public.workout_sets ws
+      WHERE ws.session_id = v_sess.id
+        AND ws.weight_kg > 0
+        AND ws.reps > 0
+      GROUP BY 1
+    LOOP
+      IF v_best_map ? v_ex.ex_key THEN
+        v_prev_1rm := (v_best_map ->> v_ex.ex_key)::NUMERIC;
+        IF v_ex.max_1rm > v_prev_1rm + 0.01 THEN
+          v_sess_prs := v_sess_prs + 1;
+          v_best_map := jsonb_set(v_best_map, ARRAY[v_ex.ex_key], to_jsonb(v_ex.max_1rm), true);
+        END IF;
+      ELSE
+        v_best_map := jsonb_set(v_best_map, ARRAY[v_ex.ex_key], to_jsonb(v_ex.max_1rm), true);
+      END IF;
+    END LOOP;
+
+    v_sess_prs := LEAST(3, v_sess_prs);
+    v_pr_count := v_pr_count + v_sess_prs;
+    v_total_pts := v_total_pts + v_sess.base_pts + (v_sess_prs * 15);
+
+    v_week_key := TO_CHAR(v_sess.workout_date, 'IYYY-IW');
+    v_week_cnt := COALESCE((v_week_map ->> v_week_key)::INTEGER, 0) + 1;
+    v_week_map := jsonb_set(v_week_map, ARRAY[v_week_key], to_jsonb(v_week_cnt), true);
+
+    IF v_week_cnt = 3 THEN
+      v_weekly_bonuses := v_weekly_bonuses + 1;
+      v_total_pts := v_total_pts + 30;
+    END IF;
+  END LOOP;
+
+  v_rank_points := GREATEST(0, ROUND(v_total_pts)::INTEGER);
+  v_rank_tier := CASE
+    WHEN v_rank_points >= 18000 THEN 6
+    WHEN v_rank_points >= 8000 THEN 5
+    WHEN v_rank_points >= 3500 THEN 4
+    WHEN v_rank_points >= 1200 THEN 3
+    WHEN v_rank_points >= 300 THEN 2
+    ELSE 1
+  END;
+
+  INSERT INTO public.user_ranks (
+    user_id,
+    display_name,
+    rank_points,
+    rank_tier,
+    scored_workouts,
+    pr_count,
+    weekly_bonuses,
+    updated_at
+  )
+  VALUES (
+    p_user_id,
+    v_display_name,
+    v_rank_points,
+    v_rank_tier,
+    v_scored_workouts,
+    v_pr_count,
+    v_weekly_bonuses,
+    NOW()
+  )
+  ON CONFLICT (user_id) DO UPDATE SET
+    display_name = EXCLUDED.display_name,
+    rank_points = EXCLUDED.rank_points,
+    rank_tier = EXCLUDED.rank_tier,
+    scored_workouts = EXCLUDED.scored_workouts,
+    pr_count = EXCLUDED.pr_count,
+    weekly_bonuses = EXCLUDED.weekly_bonuses,
+    updated_at = NOW()
+  RETURNING * INTO v_result;
+
+  RETURN v_result;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.sync_my_rank()
+RETURNS public.user_ranks
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid UUID;
+BEGIN
+  v_uid := auth.uid();
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'UNAUTHORIZED';
+  END IF;
+
+  RETURN public.recalculate_user_rank(v_uid);
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.recalculate_all_user_ranks()
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_prof RECORD;
+  v_count INTEGER := 0;
+BEGIN
+  FOR v_prof IN SELECT id FROM public.profiles LOOP
+    PERFORM public.recalculate_user_rank(v_prof.id);
+    v_count := v_count + 1;
+  END LOOP;
+  RETURN v_count;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.trg_sync_rank_from_profile()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  PERFORM public.recalculate_user_rank(NEW.id);
+  RETURN NEW;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.trg_sync_rank_on_session_delete()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  PERFORM public.recalculate_user_rank(OLD.user_id);
+  RETURN OLD;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.recalculate_user_rank(uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.recalculate_all_user_ranks() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.trg_sync_rank_from_profile() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.trg_sync_rank_on_session_delete() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION public.sync_my_rank() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.sync_my_rank() TO authenticated;
+
+DROP TRIGGER IF EXISTS trg_profiles_sync_rank ON public.profiles;
+CREATE TRIGGER trg_profiles_sync_rank
+  AFTER INSERT OR UPDATE OF display_name, weight_kg
+  ON public.profiles
+  FOR EACH ROW
+  EXECUTE FUNCTION public.trg_sync_rank_from_profile();
+
+DROP TRIGGER IF EXISTS trg_workout_sessions_delete_sync_rank ON public.workout_sessions;
+CREATE TRIGGER trg_workout_sessions_delete_sync_rank
+  AFTER DELETE
+  ON public.workout_sessions
+  FOR EACH ROW
+  EXECUTE FUNCTION public.trg_sync_rank_on_session_delete();

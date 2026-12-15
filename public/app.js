@@ -444,17 +444,22 @@ function resetLocalUserData() {
   ui.editingProgram = null;
   ui.groupInfoOpen = false;
   ui.memberProfileModal = null;
+  ui.onlineSubView = 'leaderboard';
+  ui.rankGuideModal = false;
+  ui.userRankModal = null;
   ui.expandedWcards = new Set();
   ui.aiGen = { prompt: '', loading: false, error: '', preview: null, previewName: '' };
   ui.profileMsg = '';
   if (typeof clearGroupState === 'function') clearGroupState();
+  if (typeof clearRankState === 'function') clearRankState();
   [
     'at2_active', 'at2_programs', 'at2_active_prog_id', 'at2_program',
     'at2_sessions', 'at2_walks', 'at2_ai', 'at2_profile', 'at2_onboarded',
     'at2_db_migrated', 'at2_pending_saves', 'at2_pending_deletes',
     'at2_pending_walk_adds', 'at2_pending_walk_dels',
     'at2_pending_prog_upserts', 'at2_pending_prog_deletes',
-    'at2_pending_prog_activate', 'at2_pending_profile'
+    'at2_pending_prog_activate', 'at2_pending_profile',
+    'at2_my_rank', 'at2_leaderboard'
   ].forEach(k => store.del(k));
 }
 function saveQueue() {
@@ -546,7 +551,7 @@ const I18N = {
   tr: {
     tabWorkout: 'Antrenman',
     tabHistory: 'Geçmiş',
-    tabGroup: 'Grup',
+    tabGroup: 'Online',
     tabSettings: 'Ayarlar',
     tabProfile: 'Profil',
     saveErr: 'Kayıt hatası: ',
@@ -894,12 +899,24 @@ const I18N = {
     groupGifEmpty: 'Sonuç bulunamadı.',
     groupGifErr: 'GIF\'ler yüklenemedi.',
     groupSendGifErr: 'GIF gönderilemedi.',
+    onlineSub: 'Sıralama & grup',
+    onlineGoGroup: 'Gruba Git →',
+    onlineCreateJoinGroup: 'Grup Oluştur / Katıl →',
+    onlineLeaderboardTitle: 'Global Lime Sıralaması',
+    onlineLeaderboardSub: 'Tüm sporcular',
+    onlineLeaderboardEmpty: 'Henüz sıralama verisi yok.',
+    onlineLeaderboardLoading: 'Sıralama yükleniyor...',
+    onlineRefresh: 'Yenile',
+    onlineYou: 'Sen',
+    onlinePtsUnit: 'Puan',
+    rankGuideTitle: 'Rank Sistemi Nasıl Çalışır?',
+    rankDetailTitle: 'Sporcu Rankı',
     close: 'Kapat'
   },
   en: {
     tabWorkout: 'Workouts',
     tabHistory: 'History',
-    tabGroup: 'Group',
+    tabGroup: 'Online',
     tabSettings: 'Settings',
     tabProfile: 'Profile',
     saveErr: 'Save error: ',
@@ -1247,6 +1264,18 @@ const I18N = {
     groupGifEmpty: 'No GIFs found.',
     groupGifErr: 'Could not load GIFs.',
     groupSendGifErr: 'Could not send GIF.',
+    onlineSub: 'Leaderboard & group',
+    onlineGoGroup: 'Go to Group →',
+    onlineCreateJoinGroup: 'Create / Join Group →',
+    onlineLeaderboardTitle: 'Global Lime Leaderboard',
+    onlineLeaderboardSub: 'All athletes',
+    onlineLeaderboardEmpty: 'No leaderboard data yet.',
+    onlineLeaderboardLoading: 'Loading leaderboard...',
+    onlineRefresh: 'Refresh',
+    onlineYou: 'You',
+    onlinePtsUnit: 'Pts',
+    rankGuideTitle: 'How Does the Rank System Work?',
+    rankDetailTitle: 'Athlete Rank',
     close: 'Close'
   }
 };
@@ -1365,6 +1394,156 @@ const groupState = {
   gifError: '',
   gifResults: []
 };
+const rankState = {
+  myRank: store.get('at2_my_rank', null),
+  leaderboard: Array.isArray(store.get('at2_leaderboard', [])) ? store.get('at2_leaderboard', []) : [],
+  loading: false,
+  loaded: false,
+  lastFetchAt: 0,
+  error: ''
+};
+let leaderboardFetchPromise = null;
+let myRankSyncGen = 0;
+
+function clearRankState() {
+  myRankSyncGen += 1;
+  leaderboardFetchPromise = null;
+  rankState.myRank = null;
+  rankState.leaderboard = [];
+  rankState.loading = false;
+  rankState.loaded = false;
+  rankState.lastFetchAt = 0;
+  rankState.error = '';
+}
+
+function sortLeaderboardRows(list) {
+  return [...list].sort((a, b) => {
+    const pa = Number(a && a.rank_points) || 0;
+    const pb = Number(b && b.rank_points) || 0;
+    if (pb !== pa) return pb - pa;
+    const sa = Number(a && a.scored_workouts) || 0;
+    const sb = Number(b && b.scored_workouts) || 0;
+    if (sb !== sa) return sb - sa;
+    return String((a && a.updated_at) || '').localeCompare(String((b && b.updated_at) || ''));
+  });
+}
+
+function getEffectiveMyRank() {
+  if (authState.authenticated && rankState.myRank) {
+    return rankState.myRank;
+  }
+  if (window.LimeRanks && typeof window.LimeRanks.calculateLocalRank === 'function') {
+    return window.LimeRanks.calculateLocalRank(sessions, profile, resolveExNameForSync);
+  }
+  return {
+    user_id: authState.user ? authState.user.id : 'local',
+    display_name: (profile && profile.displayName) || (authState.user && authState.user.name) || '',
+    rank_points: 0,
+    rank_tier: 1,
+    scored_workouts: 0,
+    pr_count: 0,
+    weekly_bonuses: 0,
+    isLocal: true
+  };
+}
+
+function getMyGlobalPosition() {
+  if (!authState.authenticated || !authState.user || !authState.user.id) return null;
+  const uid = String(authState.user.id);
+  const list = Array.isArray(rankState.leaderboard) ? rankState.leaderboard : [];
+  const idx = list.findIndex(r => r && String(r.user_id) === uid);
+  return idx >= 0 ? idx + 1 : null;
+}
+
+function getRankByUserIdMap() {
+  const map = new Map();
+  const list = Array.isArray(rankState.leaderboard) ? rankState.leaderboard : [];
+  for (let i = 0; i < list.length; i++) {
+    const row = list[i];
+    if (row && row.user_id) map.set(String(row.user_id), row);
+  }
+  if (rankState.myRank && rankState.myRank.user_id) {
+    map.set(String(rankState.myRank.user_id), rankState.myRank);
+  }
+  return map;
+}
+
+async function refreshMyRankSilent() {
+  if (!authState.authenticated || !authState.user || !window.DataLayer || typeof window.DataLayer.syncMyRank !== 'function') {
+    return null;
+  }
+  const gen = ++myRankSyncGen;
+  try {
+    const row = await window.DataLayer.syncMyRank();
+    if (gen !== myRankSyncGen || !authState.authenticated) return null;
+    if (row && row.user_id) {
+      rankState.myRank = row;
+      store.set('at2_my_rank', row);
+      const uid = String(row.user_id);
+      const list = Array.isArray(rankState.leaderboard) ? [...rankState.leaderboard] : [];
+      const idx = list.findIndex(r => r && String(r.user_id) === uid);
+      if (idx >= 0) list[idx] = row;
+      else list.push(row);
+      rankState.leaderboard = sortLeaderboardRows(list).slice(0, 100);
+      store.set('at2_leaderboard', rankState.leaderboard);
+      if ((ui.tab === 'profile' && !ui.editingProgram) || (ui.tab === 'group' && ui.onlineSubView === 'leaderboard')) {
+        render();
+      }
+    }
+    return row || null;
+  } catch (err) {
+    console.warn('refreshMyRankSilent error:', err);
+    return null;
+  }
+}
+
+async function loadLeaderboard(opts) {
+  const force = !!(opts && opts.force);
+  if (!authState.authenticated || !window.DataLayer || typeof window.DataLayer.fetchGlobalLeaderboard !== 'function') {
+    return rankState.leaderboard;
+  }
+  if (leaderboardFetchPromise) {
+    return leaderboardFetchPromise;
+  }
+  if (!force && rankState.loaded && (Date.now() - rankState.lastFetchAt) < 30000) {
+    return rankState.leaderboard;
+  }
+  rankState.loading = true;
+  rankState.error = '';
+  if (ui.tab === 'group' && ui.onlineSubView === 'leaderboard' && !rankState.loaded) {
+    render();
+  }
+  leaderboardFetchPromise = (async () => {
+    try {
+      const rows = await window.DataLayer.fetchGlobalLeaderboard(100);
+      const clean = Array.isArray(rows) ? rows : [];
+      rankState.leaderboard = clean;
+      rankState.loaded = true;
+      rankState.lastFetchAt = Date.now();
+      rankState.error = '';
+      store.set('at2_leaderboard', clean);
+      if (authState.user && authState.user.id) {
+        const uid = String(authState.user.id);
+        const mine = clean.find(r => r && String(r.user_id) === uid);
+        if (mine) {
+          rankState.myRank = mine;
+          store.set('at2_my_rank', mine);
+        }
+      }
+      return clean;
+    } catch (err) {
+      rankState.error = (err && err.message) || tr('authGenericErr');
+      return rankState.leaderboard;
+    } finally {
+      rankState.loading = false;
+      leaderboardFetchPromise = null;
+      if ((ui.tab === 'group' && ui.onlineSubView === 'leaderboard') || (ui.tab === 'profile' && !ui.editingProgram)) {
+        render();
+      }
+    }
+  })();
+  return leaderboardFetchPromise;
+}
 let groupUnsub = null;
 let subscribedGroupId = null;
 let groupSubGen = 0;
@@ -1503,7 +1682,7 @@ let aiError = '';
 function updateGroupNavLabel() {
   const btn = document.querySelector('#tabs button[data-tab="group"]');
   if (!btn) return;
-  const label = (groupState.group && groupState.group.name) ? groupState.group.name : tr('tabGroup');
+  const label = tr('tabGroup');
   btn.setAttribute('aria-label', label);
   const sp = btn.querySelector('span:not(.tab-badge)');
   if (sp) sp.textContent = label;
@@ -1512,7 +1691,8 @@ function updateGroupNavLabel() {
 function updateGroupBadge() {
   const b = $('#group-badge');
   if (!b) return;
-  b.classList.toggle('hidden', !groupState.unread || ui.tab === 'group');
+  const inGroupChat = ui.tab === 'group' && ui.onlineSubView === 'group';
+  b.classList.toggle('hidden', !groupState.unread || inGroupChat);
 }
 
 function clearGroupState() {
@@ -1585,6 +1765,10 @@ function buildGroupChatCtx() {
     topbar,
     authState,
     groupState,
+    rankState,
+    rankByUserId: getRankByUserIdMap(),
+    myRank: getEffectiveMyRank(),
+    myGlobalPos: getMyGlobalPosition(),
     copiedProgIds: copiedProgFeedIds,
     ui,
     lang
@@ -1601,7 +1785,7 @@ function isNearGroupBottom() {
 
 function bindGroupGifScroll() {
   if (window.GroupChatUI && typeof window.GroupChatUI.bindGifLoadHandlers === 'function') {
-    window.GroupChatUI.bindGifLoadHandlers(() => ui.tab === 'group' && isNearGroupBottom());
+    window.GroupChatUI.bindGifLoadHandlers(() => ui.tab === 'group' && ui.onlineSubView === 'group' && isNearGroupBottom());
   }
 }
 
@@ -1628,31 +1812,38 @@ function patchGroupPresenceUI(opts) {
   if (!force && nextSig === lastGroupPresenceSig) return;
   lastGroupPresenceSig = nextSig;
 
-  if (ui.tab === 'group' && groupState.group && window.GroupChatUI) {
+  if (ui.tab === 'group' && window.GroupChatUI) {
     const ctx = buildGroupChatCtx();
-    if (typeof window.GroupChatUI.renderGroupHeaderMeta === 'function') {
-      const meta = window.GroupChatUI.renderGroupHeaderMeta(ctx);
-      if (meta) {
-        const subEl = $('#grp-topbar-sub');
-        if (subEl) subEl.innerHTML = meta.subHtml;
-        const dotSlot = $('#grp-info-dot-slot');
-        if (dotSlot) dotSlot.innerHTML = meta.infoDotHtml;
+    if (ui.onlineSubView !== 'group') {
+      if (typeof window.GroupChatUI.renderOnlineGateSubHtml === 'function') {
+        const gateSub = $('#online-gate-sub');
+        if (gateSub) gateSub.innerHTML = window.GroupChatUI.renderOnlineGateSubHtml(ctx);
       }
-    }
-    if (typeof window.GroupChatUI.renderGroupInfoBodyHtml === 'function') {
-      const asideEl = $('.grp-desk-aside');
-      if (asideEl) {
-        const activeEl = document.activeElement;
-        const restoreAsideEmail = activeEl && activeEl.matches && activeEl.matches('[data-grp-add-email]')
-          ? { start: activeEl.selectionStart, end: activeEl.selectionEnd }
-          : null;
-        asideEl.innerHTML = window.GroupChatUI.renderGroupInfoBodyHtml(ctx, { isAside: true });
-        if (restoreAsideEmail) {
-          const nextEmailInp = asideEl.querySelector('[data-grp-add-email]');
-          if (nextEmailInp) {
-            nextEmailInp.focus({ preventScroll: true });
-            if (typeof nextEmailInp.setSelectionRange === 'function' && restoreAsideEmail.start != null) {
-              try { nextEmailInp.setSelectionRange(restoreAsideEmail.start, restoreAsideEmail.end); } catch (_) {}
+    } else if (groupState.group) {
+      if (typeof window.GroupChatUI.renderGroupHeaderMeta === 'function') {
+        const meta = window.GroupChatUI.renderGroupHeaderMeta(ctx);
+        if (meta) {
+          const subEl = $('#grp-topbar-sub');
+          if (subEl) subEl.innerHTML = meta.subHtml;
+          const dotSlot = $('#grp-info-dot-slot');
+          if (dotSlot) dotSlot.innerHTML = meta.infoDotHtml;
+        }
+      }
+      if (typeof window.GroupChatUI.renderGroupInfoBodyHtml === 'function') {
+        const asideEl = $('.grp-desk-aside');
+        if (asideEl) {
+          const activeEl = document.activeElement;
+          const restoreAsideEmail = activeEl && activeEl.matches && activeEl.matches('[data-grp-add-email]')
+            ? { start: activeEl.selectionStart, end: activeEl.selectionEnd }
+            : null;
+          asideEl.innerHTML = window.GroupChatUI.renderGroupInfoBodyHtml(ctx, { isAside: true });
+          if (restoreAsideEmail) {
+            const nextEmailInp = asideEl.querySelector('[data-grp-add-email]');
+            if (nextEmailInp) {
+              nextEmailInp.focus({ preventScroll: true });
+              if (typeof nextEmailInp.setSelectionRange === 'function' && restoreAsideEmail.start != null) {
+                try { nextEmailInp.setSelectionRange(restoreAsideEmail.start, restoreAsideEmail.end); } catch (_) {}
+              }
             }
           }
         }
@@ -1695,6 +1886,7 @@ function setGifDrawerOpen(open) {
 }
 
 function refreshGroupFeedDOM(opts) {
+  if (ui.tab !== 'group' || ui.onlineSubView !== 'group') return;
   const feedEl = $('#chat-feed');
   const uiMod = window.GroupChatUI;
   if (
@@ -1737,7 +1929,8 @@ function mergeFeedItems(rows, opts) {
   const shouldScroll = !!(opts && opts.shouldScroll);
   const forceBottom = !!(opts && opts.forceBottom);
   const trackUnread = !(opts && opts.trackUnread === false);
-  const wasNearBottom = ui.tab === 'group' ? isNearGroupBottom() : false;
+  const inGroupChat = ui.tab === 'group' && ui.onlineSubView === 'group';
+  const wasNearBottom = inGroupChat ? isNearGroupBottom() : false;
   const hasPrevLast = groupState.feed.length > 0;
   const prevLastNum = hasPrevLast ? Number(groupState.feed[groupState.feed.length - 1].id) : -Infinity;
   const existingKeys = new Set(groupState.feed.map(x => String(x.id)));
@@ -1751,7 +1944,7 @@ function mergeFeedItems(rows, opts) {
     if (existingKeys.has(key)) continue;
     existingKeys.add(key);
     addedItems.push(item);
-    if (trackUnread && ui.tab !== 'group' && item.user_id && authState.user && item.user_id !== authState.user.id) {
+    if (trackUnread && !inGroupChat && item.user_id && authState.user && item.user_id !== authState.user.id) {
       newUnread += 1;
     }
   }
@@ -1771,7 +1964,7 @@ function mergeFeedItems(rows, opts) {
       groupState.feed = sortFeedAscending(groupState.feed.concat(sortedAdded));
     }
 
-    if (ui.tab === 'group') {
+    if (inGroupChat) {
       const shouldStick = forceBottom || (shouldScroll && wasNearBottom);
       refreshGroupFeedDOM({
         appendOnly: canAppendOnly,
@@ -1782,6 +1975,10 @@ function mergeFeedItems(rows, opts) {
     } else if (newUnread > 0) {
       groupState.unread += newUnread;
       updateGroupBadge();
+      if (ui.tab === 'group' && window.GroupChatUI && typeof window.GroupChatUI.renderOnlineGateSubHtml === 'function') {
+        const gateSub = $('#online-gate-sub');
+        if (gateSub) gateSub.innerHTML = window.GroupChatUI.renderOnlineGateSubHtml(buildGroupChatCtx());
+      }
     }
   }
   return addedItems.length;
@@ -1827,7 +2024,7 @@ function subscribeToActiveGroup(gid) {
       const k = String(oldRow.id);
       const prevLen = groupState.feed.length;
       groupState.feed = groupState.feed.filter(x => String(x.id) !== k);
-      if (ui.tab === 'group' && groupState.feed.length !== prevLen) {
+      if (ui.tab === 'group' && ui.onlineSubView === 'group' && groupState.feed.length !== prevLen) {
         const feedEl = $('#chat-feed');
         if (feedEl) {
           const node = feedEl.querySelector(`[data-feed-id="${CSS.escape(k)}"]`);
@@ -1913,7 +2110,7 @@ async function catchUpGroupFeed(opts) {
 
       const items = (feedRes && feedRes.items) || [];
       const added = items.length
-        ? mergeFeedItems(items, { shouldScroll: ui.tab === 'group', trackUnread: true })
+        ? mergeFeedItems(items, { shouldScroll: ui.tab === 'group' && ui.onlineSubView === 'group', trackUnread: true })
         : 0;
 
       if (metaChanged && added === 0) {
@@ -1981,9 +2178,10 @@ async function loadGroupData(opts) {
       groupSyncPromise = null;
       updateGroupNavLabel();
       if (ui.tab === 'group') {
-        if (groupState.group) pinGroupBottomBriefly();
+        const inGroupChat = ui.onlineSubView === 'group';
+        if (inGroupChat && groupState.group) pinGroupBottomBriefly();
         render();
-        if (window.GroupChatUI && groupState.group) window.GroupChatUI.scrollFeedToBottom({ instant: true });
+        if (inGroupChat && window.GroupChatUI && groupState.group) window.GroupChatUI.scrollFeedToBottom({ instant: true });
       }
       if (ui.groupInfoOpen) renderModal();
       updateGroupBadge();
@@ -2180,6 +2378,9 @@ const ui = {
   shareProgramModal: false,
   sharedProgramModal: null, // { itemId, senderName, mine, payload }
   memberProfileModal: null, // { userId, loading, error, data, openSessionId, fromGroupInfo }
+  onlineSubView: 'leaderboard',
+  rankGuideModal: false,
+  userRankModal: null, // { row, globalPos, isMe }
   soreness: { sessionId: null, selected: new Set(), saving: false },
   expandedWcards: new Set(),
   editingProgram: null, // { id, isNew, name, description, days, error }
@@ -2837,6 +3038,12 @@ async function _runSyncWithDb() {
     } else if (groupState.loaded) {
       catchUpGroupFeed({ includeMembers: true });
     }
+    if (!rankState.loaded && !rankState.loading) {
+      loadLeaderboard();
+    }
+    if (!rankState.myRank) {
+      refreshMyRankSilent();
+    }
   } catch (err) {
     if (err && (err.status === 401 || err.code === 'AUTH')) syncState.status = 'auth';
     else syncState.status = 'offline';
@@ -3047,6 +3254,7 @@ function commitFinishWorkout() {
   render(); window.scrollTo(0, 0);
 
   syncWithDb({ force: true }).then(async () => {
+    refreshMyRankSilent();
     if (shouldShare && summaryPayload && groupState.group && authState.user && window.DataLayer) {
       try {
         const senderName = profile.displayName || authState.user.name || authState.user.email || tr('groupMemberFallback');
@@ -3834,9 +4042,19 @@ function renderProfile() {
     </button>`;
   }).join('');
 
+  const rankCardHtml = (window.LimeRanks && typeof window.LimeRanks.renderProfileRankCardHtml === 'function')
+    ? window.LimeRanks.renderProfileRankCardHtml(getEffectiveMyRank(), {
+        lang,
+        fmtNum,
+        esc,
+        globalPos: getMyGlobalPosition(),
+        isLocal: !(authState.authenticated && rankState.myRank)
+      })
+    : '';
+
   return topbar(tr('tabProfile')) +
     `<div class="desk-split">
-      <div class="desk-col-side">${renderAccountCard()}</div>
+      <div class="desk-col-side">${renderAccountCard()}${rankCardHtml}</div>
       <div class="desk-col-main">
         <div class="sec-head"><h2>${tr('myProgs', { n: programs.length })}</h2><button type="button" class="ghost" id="new-prog">${IC.plus}${tr('newBtn')}</button></div>
         <div class="bcard">${progRows}</div>
@@ -4016,6 +4234,29 @@ function renderModalContent(root) {
     </div>`;
     return;
   }
+  if (ui.rankGuideModal && window.LimeRanks && typeof window.LimeRanks.renderRankGuideModalHtml === 'function') {
+    const myRank = getEffectiveMyRank();
+    root.innerHTML = window.LimeRanks.renderRankGuideModalHtml({
+      lang,
+      fmtNum,
+      esc,
+      IC,
+      currentTier: myRank ? myRank.rank_tier : 1
+    });
+    return;
+  }
+  if (ui.userRankModal && window.LimeRanks && typeof window.LimeRanks.renderUserRankDetailModalHtml === 'function') {
+    const m = ui.userRankModal;
+    root.innerHTML = window.LimeRanks.renderUserRankDetailModalHtml(m.row, {
+      lang,
+      fmtNum,
+      esc,
+      IC,
+      globalPos: m.globalPos,
+      isMe: !!m.isMe
+    });
+    return;
+  }
   if (ui.memberProfileModal && window.GroupChatUI && typeof window.GroupChatUI.renderMemberProfileModal === 'function') {
     root.innerHTML = window.GroupChatUI.renderMemberProfileModal({
       esc,
@@ -4026,6 +4267,8 @@ function renderModalContent(root) {
       IC,
       authState,
       groupState,
+      rankState,
+      rankByUserId: getRankByUserIdMap(),
       copiedProgIds: copiedProgFeedIds,
       memberProfileModal: ui.memberProfileModal,
       lang
@@ -4060,6 +4303,8 @@ function renderModalContent(root) {
       IC,
       authState,
       groupState,
+      rankState,
+      rankByUserId: getRankByUserIdMap(),
       lang
     });
     return;
@@ -4151,7 +4396,7 @@ function render() {
   const navLabels = {
     workout: tr('tabWorkout'),
     history: tr('tabHistory'),
-    group: (groupState.group && groupState.group.name) ? groupState.group.name : tr('tabGroup'),
+    group: tr('tabGroup'),
     settings: tr('tabSettings'),
     profile: tr('tabProfile')
   };
@@ -4166,12 +4411,12 @@ function render() {
   });
   updateGroupNavLabel();
   updateGroupBadge();
-  if (ui.tab === 'group' && groupState.group) {
+  if (ui.tab === 'group' && ui.onlineSubView === 'group' && groupState.group) {
     lastGroupPresenceSig = getGroupPresenceSig();
     bindGroupGifScroll();
   }
   if (!scrollLockState.locked) {
-    if (ui.tab === 'group' && groupState.group && groupPinBottomOnOpen) {
+    if (ui.tab === 'group' && ui.onlineSubView === 'group' && groupState.group && groupPinBottomOnOpen) {
       const docH = document.documentElement ? document.documentElement.scrollHeight : 0;
       const bodyH = document.body ? document.body.scrollHeight : 0;
       window.scrollTo(0, Math.max(0, Math.max(docH, bodyH) - window.innerHeight));
@@ -4281,21 +4526,34 @@ document.querySelectorAll('#tabs button[data-tab]').forEach(b => b.onclick = () 
   if (nextTab === 'workout' && ui.tab === 'workout' && ui.inSession) {
     ui.inSession = false;
   }
+  if (nextTab === 'group' && ui.tab === 'group' && ui.onlineSubView === 'group') {
+    if (groupState.gifPickerOpen) setGifDrawerOpen(false);
+    ui.onlineSubView = 'leaderboard';
+  }
   ui.tab = nextTab;
   if (!active || !ui.inSession || ui.tab !== 'workout') {
     clearPendingRestTrigger();
     releaseWakeLock();
   }
-  if (ui.tab === 'group') {
+  const inGroupChat = ui.tab === 'group' && ui.onlineSubView === 'group';
+  if (inGroupChat) {
     groupState.unread = 0;
     pinGroupBottomBriefly();
   }
   render();
   if (ui.tab === 'group') {
-    if (window.GroupChatUI && groupState.group) window.GroupChatUI.scrollFeedToBottom({ instant: true });
-    if (authState.authenticated) {
-      if (!groupState.loaded) loadGroupData();
-      else catchUpGroupFeed({ includeMembers: true });
+    if (inGroupChat) {
+      if (window.GroupChatUI && groupState.group) window.GroupChatUI.scrollFeedToBottom({ instant: true });
+      if (authState.authenticated) {
+        if (!groupState.loaded) loadGroupData();
+        else catchUpGroupFeed({ includeMembers: true });
+      }
+    } else {
+      window.scrollTo(0, 0);
+      if (authState.authenticated) {
+        loadLeaderboard();
+        if (!groupState.loaded) loadGroupData();
+      }
     }
   } else {
     window.scrollTo(0, 0);
@@ -4491,6 +4749,11 @@ view.addEventListener('click', async e => {
     render(); window.scrollTo(0, 0);
     return;
   }
+  if (t.id === 'rank-guide-open') {
+    ui.rankGuideModal = true;
+    renderModal();
+    return;
+  }
 
   // AI Program Oluşturucu (hem Onboarding hem Profil ekranından çalışır)
   if (t.id === 'aigen-run') {
@@ -4681,11 +4944,51 @@ view.addEventListener('click', async e => {
       if (!pendingDeletes.includes(key)) pendingDeletes.push(key);
       saveQueue();
       ui.open = null; ui.dayId = nextDayId(); render();
-      syncWithDb();
+      syncWithDb().then(() => refreshMyRankSilent());
     }
   }
 
   if (ui.tab === 'group') {
+    if (t.id === 'online-go-group') {
+      ui.onlineSubView = 'group';
+      groupState.unread = 0;
+      pinGroupBottomBriefly();
+      render();
+      if (window.GroupChatUI && groupState.group) window.GroupChatUI.scrollFeedToBottom({ instant: true });
+      if (authState.authenticated) catchUpGroupFeed({ includeMembers: true });
+      return;
+    }
+    if (t.id === 'online-back-btn') {
+      if (groupState.gifPickerOpen) setGifDrawerOpen(false);
+      ui.onlineSubView = 'leaderboard';
+      render();
+      window.scrollTo(0, 0);
+      if (authState.authenticated) loadLeaderboard();
+      return;
+    }
+    if (t.id === 'lb-refresh') {
+      loadLeaderboard({ force: true });
+      return;
+    }
+    const lbBtn = t.closest('[data-lb-user]');
+    if (lbBtn) {
+      const targetUid = String(lbBtn.dataset.lbUser || '');
+      const myUid = authState.authenticated && authState.user && authState.user.id ? String(authState.user.id) : null;
+      const list = Array.isArray(rankState.leaderboard) ? rankState.leaderboard : [];
+      const idx = list.findIndex(r => r && String(r.user_id) === targetUid);
+      let row = idx >= 0 ? list[idx] : null;
+      let globalPos = idx >= 0 ? idx + 1 : null;
+      const isMe = Boolean((myUid && targetUid === myUid) || targetUid === 'local');
+      if (!row && isMe) {
+        row = getEffectiveMyRank();
+        globalPos = getMyGlobalPosition();
+      }
+      if (row) {
+        ui.userRankModal = { row, globalPos, isMe };
+        renderModal();
+      }
+      return;
+    }
     if (t.id === 'grp-create-btn') {
       if (groupState.creating || !window.DataLayer) return;
       const gName = ($('#grp-create-name')?.value || groupState.draftName || '').trim();
@@ -4707,7 +5010,9 @@ view.addEventListener('click', async e => {
       } finally {
         groupState.creating = false;
         render();
-        if (window.GroupChatUI && groupState.group) window.GroupChatUI.scrollFeedToBottom({ instant: true });
+        if (ui.tab === 'group' && ui.onlineSubView === 'group' && window.GroupChatUI && groupState.group) {
+          window.GroupChatUI.scrollFeedToBottom({ instant: true });
+        }
       }
       return;
     }
@@ -4820,7 +5125,9 @@ view.addEventListener('click', async e => {
         const curSendBtn = $('#chat-send');
         if (curSendBtn) curSendBtn.disabled = false;
         else if (ui.tab === 'group') render();
-        if (window.GroupChatUI) window.GroupChatUI.scrollFeedToBottom({ instant: true });
+        if (ui.tab === 'group' && ui.onlineSubView === 'group' && window.GroupChatUI) {
+          window.GroupChatUI.scrollFeedToBottom({ instant: true });
+        }
       }
       return;
     }
@@ -4877,7 +5184,7 @@ view.addEventListener('click', async e => {
         lang = nextLang;
         store.set('at2_lang', lang);
         render();
-        if (ui.finishModal || ui.walkModal || ui.groupInfoOpen || ui.shareProgramModal || ui.sharedProgramModal || ui.memberProfileModal || ui.noticeModal) renderModal();
+        if (ui.finishModal || ui.walkModal || ui.groupInfoOpen || ui.shareProgramModal || ui.sharedProgramModal || ui.memberProfileModal || ui.noticeModal || ui.rankGuideModal || ui.userRankModal) renderModal();
       }
       return;
     }
@@ -5076,6 +5383,7 @@ view.addEventListener('click', async e => {
       ui.profileMsg = tr('profileSaving');
       render();
       await syncWithDb({ force: true });
+      refreshMyRankSilent();
       ui.profileMsg = syncState.status === 'ok' ? tr('profileSavedSync') : tr('profileSavedLocal');
       render();
       return;
@@ -5311,6 +5619,22 @@ modalRoot.addEventListener('change', e => {
   }
 });
 modalRoot.addEventListener('click', async e => {
+  if (ui.rankGuideModal) {
+    const t = e.target.closest('button') || e.target;
+    if (e.target.id === 'sheet-bg' || t.id === 'rank-guide-close') {
+      ui.rankGuideModal = false;
+      renderModal();
+    }
+    return;
+  }
+  if (ui.userRankModal) {
+    const t = e.target.closest('button') || e.target;
+    if (e.target.id === 'sheet-bg' || t.id === 'urank-close') {
+      ui.userRankModal = null;
+      renderModal();
+    }
+    return;
+  }
   if (ui.walkModal) {
     const t = e.target.closest('button') || e.target;
     if (e.target.id === 'sheet-bg' || t.id === 'walk-cancel') {
@@ -5448,7 +5772,9 @@ modalRoot.addEventListener('click', async e => {
         const curSendBtn = $('#chat-send');
         if (curSendBtn) curSendBtn.disabled = false;
         else if (ui.tab === 'group') render();
-        if (window.GroupChatUI) window.GroupChatUI.scrollFeedToBottom({ instant: true });
+        if (ui.tab === 'group' && ui.onlineSubView === 'group' && window.GroupChatUI) {
+          window.GroupChatUI.scrollFeedToBottom({ instant: true });
+        }
       }
       return;
     }

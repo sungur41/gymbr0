@@ -497,17 +497,270 @@ window.GroupChatUI = (function () {
     };
   }
 
+  function getRankRow(ctx, userId) {
+    if (!userId || !ctx || !ctx.rankByUserId) return null;
+    const key = String(userId);
+    if (typeof ctx.rankByUserId.get === 'function') {
+      return ctx.rankByUserId.get(key) || null;
+    }
+    return ctx.rankByUserId[key] || null;
+  }
+
+  function findGlobalPos(ctx, userId) {
+    if (!userId || !ctx || !ctx.rankState || !Array.isArray(ctx.rankState.leaderboard)) return null;
+    const key = String(userId);
+    const idx = ctx.rankState.leaderboard.findIndex(function (r) {
+      return r && r.user_id != null && String(r.user_id) === key;
+    });
+    return idx >= 0 ? idx + 1 : null;
+  }
+
+  function renderOnlineGateSubHtml(ctx) {
+    const esc = ctx.esc;
+    const tr = ctx.tr;
+    const auth = (ctx && ctx.authState) || {};
+    const g = (ctx && ctx.groupState) || {};
+
+    if (!auth.authenticated) {
+      return esc(t(ctx, 'onlineGateGuestSub', 'Grup sohbeti ve canlı durum için giriş yap', 'Sign in for group chat & live presence'));
+    }
+    if (g.loading && !g.loaded) {
+      return esc(t(ctx, 'groupLoading', 'Grup bilgileri yükleniyor...', 'Loading group...'));
+    }
+    if (!g.group) {
+      return esc(t(ctx, 'onlineGateNoGroupSub', 'Arkadaşlarınla aynı antrenman akışında buluş', 'Train together in one shared group stream'));
+    }
+
+    const meta = renderGroupHeaderMeta(ctx);
+    const members = Array.isArray(g.members) ? g.members : [];
+    const unreadCount = Number(g.unread || 0);
+    let html = '';
+
+    if (g.realtimeStatus === 'reconnecting') {
+      html += '<span class="grp-rt-reconn">' + esc(t(ctx, 'groupReconnectingStatus', 'Bağlanıyor...', 'Reconnecting...')) + '</span>';
+    } else {
+      const onlineText = esc(t(ctx, 'groupOnlineCount', '{n} çevrimiçi', '{n} online', { n: meta.onlineCount }));
+      html += '<span class="' + (meta.onlineCount > 0 ? 'grp-rt-live' : 'grp-rt-off') + '">' +
+        (meta.onlineCount > 0 ? '<span class="grp-online-dot" aria-hidden="true"></span>' : '<span class="online-off-dot" aria-hidden="true"></span>') +
+        onlineText +
+      '</span>';
+    }
+
+    html += ' · ' + esc(tr('groupMembersCount', { n: members.length }));
+
+    if (unreadCount > 0) {
+      html += ' <span class="online-unread-pill"><span class="online-unread-dot" aria-hidden="true"></span>' +
+        esc(t(ctx, 'onlineUnreadCount', '{n} yeni', '{n} new', { n: unreadCount })) +
+      '</span>';
+    }
+
+    return html;
+  }
+
+  function renderOnlineGatewayCard(ctx) {
+    const esc = ctx.esc;
+    const tr = ctx.tr;
+    const auth = (ctx && ctx.authState) || {};
+    const g = (ctx && ctx.groupState) || {};
+
+    if (!auth.authenticated) {
+      return (
+        '<section class="bcard online-gate">' +
+          '<div class="online-gate-top">' +
+            '<span class="online-gate-eyebrow">' + esc(t(ctx, 'onlineGroupLabel', 'Grup', 'Group')) + '</span>' +
+          '</div>' +
+          '<h2 class="online-gate-title">' + esc(tr('groupGuestTitle')) + '</h2>' +
+          '<p class="online-gate-sub"><span id="online-gate-sub">' + esc(tr('groupGuestDesc')) + '</span></p>' +
+          '<button type="button" class="btn lime online-go-btn" id="go-profile-login">' + esc(tr('groupGuestBtn')) + '</button>' +
+        '</section>'
+      );
+    }
+
+    if (g.loading && !g.loaded) {
+      return (
+        '<section class="bcard online-gate">' +
+          '<div class="online-gate-top">' +
+            '<span class="online-gate-eyebrow">' + esc(t(ctx, 'onlineGroupLabel', 'Grup', 'Group')) + '</span>' +
+          '</div>' +
+          '<h2 class="online-gate-title">' + esc(t(ctx, 'onlineGroupCardTitle', 'Antrenman Grubu', 'Training Group')) + '</h2>' +
+          '<p class="online-gate-sub"><span id="online-gate-sub">' + renderOnlineGateSubHtml(ctx) + '</span></p>' +
+          '<button type="button" class="btn lime online-go-btn" id="online-go-group">' +
+            esc(t(ctx, 'onlineGoGroupBtn', 'Gruba Git →', 'Open Group →')) +
+          '</button>' +
+        '</section>'
+      );
+    }
+
+    if (!g.group) {
+      return (
+        '<section class="bcard online-gate">' +
+          '<div class="online-gate-top">' +
+            '<span class="online-gate-eyebrow">' + esc(t(ctx, 'onlineGroupLabel', 'Grup', 'Group')) + '</span>' +
+          '</div>' +
+          '<h2 class="online-gate-title">' + esc(t(ctx, 'onlineNoGroupTitle', 'Grup Oluştur veya Katıl', 'Create or Join a Group')) + '</h2>' +
+          '<p class="online-gate-sub"><span id="online-gate-sub">' + renderOnlineGateSubHtml(ctx) + '</span></p>' +
+          '<button type="button" class="btn lime online-go-btn" id="online-go-group">' +
+            esc(t(ctx, 'onlineCreateJoinGroupBtn', 'Grup Oluştur / Katıl →', 'Create / Join Group →')) +
+          '</button>' +
+        '</section>'
+      );
+    }
+
+    const hasUnread = Number(g.unread || 0) > 0;
+    return (
+      '<section class="bcard online-gate' + (hasUnread ? ' has-unread' : '') + '">' +
+        '<div class="online-gate-top">' +
+          '<span class="online-gate-eyebrow">' + esc(t(ctx, 'onlineFeaturedGroup', 'GRUBUN', 'YOUR GROUP')) + '</span>' +
+          (hasUnread ? '<span class="online-gate-dot" aria-label="' + esc(t(ctx, 'onlineUnreadAria', 'Okunmamış mesaj', 'Unread messages')) + '"></span>' : '') +
+        '</div>' +
+        '<h2 class="online-gate-title">' + esc(g.group.name || t(ctx, 'onlineGroupLabel', 'Grup', 'Group')) + '</h2>' +
+        '<p class="online-gate-sub"><span id="online-gate-sub">' + renderOnlineGateSubHtml(ctx) + '</span></p>' +
+        '<button type="button" class="btn lime online-go-btn" id="online-go-group">' +
+          esc(t(ctx, 'onlineGoGroupBtn', 'Gruba Git →', 'Open Group →')) +
+        '</button>' +
+      '</section>'
+    );
+  }
+
+  function renderLeaderboardCard(ctx) {
+    const esc = ctx.esc;
+    const fmtNum = ctx.fmtNum || function (n) { return String(n); };
+    const IC = ctx.IC || {};
+    const auth = (ctx && ctx.authState) || {};
+    const currentUserId = auth.user && auth.user.id ? String(auth.user.id) : null;
+    const rs = (ctx && ctx.rankState) || {};
+    const rows = Array.isArray(rs.leaderboard) ? rs.leaderboard : [];
+    const LR = window.LimeRanks || null;
+
+    const myRank = (ctx && ctx.myRank) || rs.myRank || null;
+    const myPos = (ctx && ctx.myGlobalPos != null) ? Number(ctx.myGlobalPos) : findGlobalPos(ctx, currentUserId);
+    const myPts = myRank ? Number(myRank.rank_points || 0) : 0;
+    const myTier = myRank ? (Number(myRank.rank_tier) || (LR ? LR.getTierByPoints(myPts).tier : 1)) : 1;
+    const mySvg = LR ? LR.renderSvg(myTier, { size: 24, className: 'lb-my-svg' }) : '';
+
+    const refreshIcon = IC.refresh || '<svg class="ic sm" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></svg>';
+    const ptsUnit = t(ctx, 'ptsShort', 'Puan', 'pts');
+
+    const myStripText = auth.authenticated
+      ? t(ctx, 'lbMyStrip', 'Sen: #{pos} · {pts} Puan', 'You: #{pos} · {pts} pts', {
+          pos: myPos != null ? fmtNum(myPos) : '—',
+          pts: fmtNum(myPts)
+        })
+      : t(ctx, 'lbMyStripLocal', 'Yerel: {pts} Puan', 'Local: {pts} pts', {
+          pts: fmtNum(myPts)
+        });
+
+    const headerHtml =
+      '<div class="lb-head">' +
+        '<div>' +
+          '<h2 class="lb-title">' + esc(t(ctx, 'lbTitle', 'Global Lime Sıralaması', 'Global Lime Leaderboard')) + '</h2>' +
+          '<p class="lb-desc">' + esc(t(ctx, 'lbSub', 'Antrenman hacmi, PR ve haftalık seri puanları', 'Workout volume, PRs & weekly streak points')) + '</p>' +
+        '</div>' +
+      '</div>' +
+      '<div class="lb-my-strip">' +
+        '<div class="lb-my-left">' +
+          mySvg +
+          '<span class="lb-my-txt">' + esc(myStripText) + '</span>' +
+        '</div>' +
+        '<div class="lb-my-actions">' +
+          (LR ? '<button type="button" class="lb-guide-btn" id="rank-guide-open" aria-label="' + esc(t(ctx, 'rankGuideOpen', 'Rank sistemi', 'Rank guide')) + '">?</button>' : '') +
+          '<button type="button" class="circle-btn lb-refresh-btn" id="lb-refresh" aria-label="' + esc(t(ctx, 'lbRefreshBtn', 'Yenile', 'Refresh')) + '"' + (rs.loading ? ' disabled' : '') + '>' +
+            refreshIcon +
+          '</button>' +
+        '</div>' +
+      '</div>';
+
+    let bodyHtml = '';
+    if (!auth.authenticated && rows.length === 0) {
+      bodyHtml = '<div class="lb-state">' + esc(t(ctx, 'lbGuestDesc', 'Global sıralamayı görmek için giriş yap.', 'Sign in to view the global leaderboard.')) + '</div>';
+    } else if (rs.loading && rows.length === 0) {
+      bodyHtml = '<div class="lb-state">' + esc(t(ctx, 'lbLoading', 'Sıralama yükleniyor...', 'Loading leaderboard...')) + '</div>';
+    } else if (rs.error && rows.length === 0) {
+      bodyHtml = '<div class="lb-state err">' + esc(rs.error) + '</div>';
+    } else if (rows.length === 0) {
+      bodyHtml = '<div class="lb-state">' + esc(t(ctx, 'lbEmpty', 'Henüz sıralamada kimse yok. İlk antrenmanını tamamla!', 'No ranked athletes yet. Complete a workout to score!')) + '</div>';
+    } else {
+      const youWord = t(ctx, 'youLabel', 'Sen', 'You');
+      const workoutsWord = t(ctx, 'lbWorkoutsUnit', 'antrenman', 'workouts');
+      bodyHtml =
+        '<div class="lb-list">' +
+          rows.map(function (row, idx) {
+            const pos = idx + 1;
+            const uid = row && row.user_id != null ? String(row.user_id) : '';
+            const isMe = Boolean(currentUserId && uid && uid === currentUserId);
+            const pts = Number((row && row.rank_points) || 0);
+            const tier = Number(row && row.rank_tier) || (LR ? LR.getTierByPoints(pts).tier : 1);
+            const tierMeta = LR ? LR.getTierMeta(tier) : null;
+            const tierName = tierMeta ? (ctx.lang === 'en' ? tierMeta.nameEn : tierMeta.nameTr) : '';
+            const svgHtml = LR ? LR.renderSvg(tier, { size: 28, className: 'lb-lime-svg' }) : '';
+            const posCls = pos <= 3 ? ' top' + pos : '';
+            const dispName = (row && row.display_name) || t(ctx, 'groupMemberFallback', 'Üye', 'Member');
+            const workoutsN = Number((row && row.scored_workouts) || 0);
+            const subLine = (tierName ? tierName + ' · ' : '') + fmtNum(workoutsN) + ' ' + workoutsWord;
+
+            return (
+              '<button type="button" class="lb-row' + (isMe ? ' me' : '') + '" data-lb-user="' + esc(uid) + '">' +
+                '<span class="lb-pos' + posCls + '">' + pos + '</span>' +
+                '<span class="lb-icon">' + svgHtml + '</span>' +
+                '<span class="lb-info">' +
+                  '<span class="lb-name-row">' +
+                    '<span class="lb-name">' + esc(dispName) + '</span>' +
+                    (isMe ? '<span class="lb-me-pill">' + esc(youWord) + '</span>' : '') +
+                  '</span>' +
+                  '<span class="lb-sub">' + esc(subLine) + '</span>' +
+                '</span>' +
+                '<span class="lb-pts-col">' +
+                  '<b class="lb-pts">' + esc(fmtNum(pts)) + '</b>' +
+                  '<small class="lb-pts-unit">' + esc(ptsUnit) + '</small>' +
+                '</span>' +
+              '</button>'
+            );
+          }).join('') +
+        '</div>';
+    }
+
+    return (
+      '<section class="bcard lb-card">' +
+        headerHtml +
+        bodyHtml +
+      '</section>'
+    );
+  }
+
   function renderGroupTab(ctx) {
     const esc = ctx.esc;
     const tr = ctx.tr;
     const topbar = ctx.topbar;
     const auth = ctx.authState || {};
     const g = ctx.groupState || {};
+    const subView = (ctx && ctx.ui && ctx.ui.onlineSubView) || 'leaderboard';
+
+    if (subView !== 'group') {
+      return (
+        topbar(tr('tabGroup') || 'Online', t(ctx, 'onlineTopSub', 'Grup & Global Lime Sıralaması', 'Group & Global Lime Ranks')) +
+        '<div class="online-desk-layout">' +
+          '<div class="online-desk-side">' +
+            renderOnlineGatewayCard(ctx) +
+          '</div>' +
+          '<div class="online-desk-main">' +
+            renderLeaderboardCard(ctx) +
+          '</div>' +
+        '</div>'
+      );
+    }
+
+    const backIcon = (ctx.IC && ctx.IC.back) || '<svg class="ic" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>';
+    const onlineBackBtn =
+      '<button type="button" class="online-back-btn" id="online-back-btn" aria-label="Online">' +
+        backIcon +
+        '<span>Online</span>' +
+      '</button>';
+    const groupTopTitle = t(ctx, 'onlineGroupLabel', 'Grup', 'Group');
 
     // Case A: Guest (unauthenticated)
     if (!auth.authenticated) {
       return (
-        topbar(tr('tabGroup')) +
+        topbar(groupTopTitle, '', { leftBtn: onlineBackBtn }) +
         '<section class="bcard">' +
           '<p class="bcard-title">' + tr('groupGuestTitle') + '</p>' +
           '<p class="bcard-sub">' + tr('groupGuestDesc') + '</p>' +
@@ -519,7 +772,7 @@ window.GroupChatUI = (function () {
     // Case B: Initial loading
     if (g.loading && !g.loaded) {
       return (
-        topbar(tr('tabGroup')) +
+        topbar(groupTopTitle, '', { leftBtn: onlineBackBtn }) +
         '<section class="bcard">' +
           '<p class="bcard-sub" style="text-align:center;margin:10px 0">' +
             t(ctx, 'groupLoading', 'Grup bilgileri yükleniyor...', 'Loading group...') +
@@ -531,7 +784,7 @@ window.GroupChatUI = (function () {
     // Case C: Not in a group yet
     if (!g.group) {
       return (
-        topbar(tr('tabGroup')) +
+        topbar(groupTopTitle, '', { leftBtn: onlineBackBtn }) +
         '<section class="bcard">' +
           '<p class="bcard-title">' + t(ctx, 'groupCreateTitle', 'Grup Oluştur', 'Create a Group') + '</p>' +
           '<p class="bcard-sub">' + t(ctx, 'groupCreateSub', 'Arkadaşlarınla aynı antrenman sohbetinde buluş.', 'Train together in one shared group stream.') + '</p>' +
@@ -570,7 +823,7 @@ window.GroupChatUI = (function () {
         '<span id="grp-info-dot-slot">' + meta.infoDotHtml + '</span>' +
       '</button>';
 
-    const groupNameStr = g.group.name || tr('tabGroup');
+    const groupNameStr = g.group.name || groupTopTitle;
     const titleBtn =
       '<button type="button" class="grp-title-btn" id="grp-head-info" data-grp-info-trigger="1" aria-label="' + esc(tr('groupInfoBtn')) + '">' +
         '<span class="grp-title-text">' + esc(groupNameStr) + '</span>' +
@@ -588,7 +841,7 @@ window.GroupChatUI = (function () {
     const asideHtml = renderGroupInfoBodyHtml(ctx, { isAside: true });
 
     return (
-      topbar(titleBtn, topbarSub, { rightBtn: infoBtn, className: 'topbar-sticky' }) +
+      topbar(titleBtn, topbarSub, { leftBtn: onlineBackBtn, rightBtn: infoBtn, className: 'topbar-sticky' }) +
       '<div class="grp-desk-layout">' +
         '<div class="grp-desk-main">' +
           '<div class="chat-shell">' +
@@ -794,6 +1047,8 @@ window.GroupChatUI = (function () {
     const isAside = Boolean(opts && opts.isAside);
     const esc = ctx.esc;
     const tr = ctx.tr;
+    const fmtNum = ctx.fmtNum || function (n) { return String(n); };
+    const LR = window.LimeRanks || null;
     const IC = ctx.IC || {};
     const g = ctx.groupState || {};
     if (!g.group) return '';
@@ -825,6 +1080,17 @@ window.GroupChatUI = (function () {
         prof.display_name || prof.displayName ||
         m.email || prof.email ||
         t(ctx, 'groupMemberFallback', 'Üye', 'Member');
+      const rankRow = getRankRow(ctx, mUserId);
+      const rankPts = rankRow ? Number(rankRow.rank_points || 0) : 0;
+      const rankTier = rankRow ? (Number(rankRow.rank_tier) || (LR ? LR.getTierByPoints(rankPts).tier : 1)) : 1;
+      const rankTierMeta = LR && rankRow ? LR.getTierMeta(rankTier) : null;
+      const rankTitle = rankTierMeta ? (ctx.lang === 'en' ? rankTierMeta.nameEn : rankTierMeta.nameTr) : '';
+      const rankChipHtml = (LR && rankRow)
+        ? '<span class="member-rank-chip" title="' + esc(rankTitle) + '">' +
+            LR.renderSvg(rankTier, { size: 20 }) +
+            '<span>' + esc(fmtNum(rankPts)) + '</span>' +
+          '</span>'
+        : '';
       const rightBadges =
         '<span class="member-right">' +
           (m.role === 'owner' ? '<span class="role-pill">' + esc(ownerLabel) + '</span>' : '') +
@@ -837,6 +1103,7 @@ window.GroupChatUI = (function () {
             '<span class="presence-dot ' + (isOnline ? 'online' : 'offline') + '" title="' + esc(isOnline ? onlineLabel : offlineLabel) + '"></span>' +
           '</div>' +
           '<span class="member-name">' + esc(disp) + (isMe ? esc(youTag) : '') + '</span>' +
+          rankChipHtml +
         '</div>' +
         rightBadges;
 
@@ -1155,7 +1422,22 @@ window.GroupChatUI = (function () {
         '</div>';
       }
 
+      const LR = window.LimeRanks || null;
+      const rankRow = getRankRow(ctx, targetId);
+      const rankGlobalPos = findGlobalPos(ctx, targetId);
+      const rankCardHtml = (LR && typeof LR.renderProfileRankCardHtml === 'function' && rankRow)
+        ? LR.renderProfileRankCardHtml(rankRow, {
+            lang: ctx.lang,
+            fmtNum: fmtNum,
+            esc: esc,
+            globalPos: rankGlobalPos,
+            isLocal: false,
+            compact: true
+          })
+        : '';
+
       bodyHtml =
+        rankCardHtml +
         metricsHtml +
         goalHtml +
         '<div class="grp-sec-label">' + esc(t(ctx, 'memberActiveProgTitle', 'Aktif Program', 'Active Program')) + '</div>' +
@@ -1251,6 +1533,7 @@ window.GroupChatUI = (function () {
 
   return {
     renderGroupTab: renderGroupTab,
+    renderOnlineGateSubHtml: renderOnlineGateSubHtml,
     renderFeedItemsHtml: renderFeedItemsHtml,
     renderFeedItemHtml: renderFeedItemHtml,
     renderGifDrawerHtml: renderGifDrawerHtml,

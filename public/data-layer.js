@@ -1278,6 +1278,35 @@ window.DataLayer = (function () {
     return data.program;
   }
 
+  async function syncMyRank() {
+    const client = getClient();
+    const { data, error } = await client.rpc('sync_my_rank');
+    if (error) throw error;
+    if (Array.isArray(data)) {
+      return data.length > 0 ? data[0] : null;
+    }
+    return data || null;
+  }
+
+  async function fetchGlobalLeaderboard(limit) {
+    const client = getClient();
+    const maxRows =
+      typeof limit === 'number' && Number.isFinite(limit) && limit > 0
+        ? Math.min(500, Math.round(limit))
+        : 100;
+
+    const { data, error } = await client
+      .from('user_ranks')
+      .select('user_id, display_name, rank_points, rank_tier, scored_workouts, pr_count, weekly_bonuses, updated_at')
+      .order('rank_points', { ascending: false })
+      .order('scored_workouts', { ascending: false })
+      .order('updated_at', { ascending: true })
+      .limit(maxRows);
+
+    if (error) throw error;
+    return data || [];
+  }
+
   return {
     loadAllUserData: loadAllUserData,
     saveProfile: saveProfile,
@@ -1306,6 +1335,8 @@ window.DataLayer = (function () {
     shareProgramToGroup: shareProgramToGroup,
     searchGifs: searchGifs,
     subscribeGroup: subscribeGroup,
+    syncMyRank: syncMyRank,
+    fetchGlobalLeaderboard: fetchGlobalLeaderboard,
     streamAnalysis: streamAnalysis,
     generateProgram: generateProgram,
   };

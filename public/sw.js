@@ -1,4 +1,4 @@
-const CACHE = 'antrenman-v46';
+const CACHE = 'antrenman-v47';
 const ASSETS = [
   './',
   'index.html',
@@ -7,6 +7,7 @@ const ASSETS = [
   'supabase-config.js',
   'supabase-client.js',
   'data-layer.js',
+  'lime-ranks.js',
   'group-chat.js',
   'app.js',
   'manifest.webmanifest',
