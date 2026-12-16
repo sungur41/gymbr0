@@ -1,0 +1,20 @@
+{
+  "name": "gymbr0-test",
+  "version": "1.0.0",
+  "description": "Offline GymBr0 regression tests",
+  "scripts": {
+    "test": "tsc --project tsconfig.json && node run.mjs ../.."
+  },
+  "type": "commonjs",
+  "dependencies": {
+    "@cloudflare/workers-types": "^5.20261214.1",
+    "@electric-sql/pglite": "^0.3.16",
+    "acorn": "^8.19.2",
+    "axe-core": "^4.14.1",
+    "eslint": "^10.17.0",
+    "globals": "^14.0.0",
+    "playwright-core": "^1.66.0",
+    "typescript": "^5.9.3"
+  },
+  "private": true
+}

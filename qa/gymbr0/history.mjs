@@ -1,0 +1,43 @@
+import {openUI,report} from './harness.mjs';
+import fs from 'node:fs';
+const axe=fs.readFileSync(new URL(import.meta.resolve('axe-core/axe.min.js')),'utf8');
+const result={};
+await openUI(async fresh=>{
+ const {p,errors,dialogs}=await fresh(360,780);
+ const click=s=>p.locator(s).first().click(),fill=(s,v)=>p.locator(s).first().fill(v);
+ await click('[data-onb-tpl]');
+ const days=await p.evaluate(()=>{
+  const day=currentProgram().days[0],id=day.exercises[0].id;
+  sessions=['65','60','55'].map((w,i)=>({id:String(13-i),date:daysAgoISO(i),dayId:day.id,programId:activeProgramId,dayName:day.name,sets:{[id]:[{w,r:'8'}]},exerciseNames:{[id]:day.exercises[0].name}}));
+  saveSessions();invalidateSessionCaches();return sessions.map(s=>s.date);
+ });
+ await click('[data-tab="history"]');
+ await click('.history-tools summary');
+ await fill('#history-filter [name=start]',days[1]);
+ await fill('#history-filter [name=end]',days[0]);
+ await p.selectOption('#history-filter select',{index:1});
+ await click('#history-filter [type=submit]');
+ result.count=await p.locator('.hist-item').count();
+ result.weights=await p.locator('.history-plot circle title').allTextContents();
+ await p.evaluate(axe);
+ const scan=()=>p.evaluate(async()=>({spills:document.documentElement.scrollWidth>innerWidth,
+  errors:(await window.axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']}})).violations.map(v=>[v.id,v.nodes[0].target[0]])}));
+ result.filters=await scan();
+ await click('.toggle-hist');await click('.edit-sess');
+ result.editor=await scan();
+ await fill('.history-edit [name=r0]','-3');await click('.history-edit [type=submit]');
+ result.refused=await p.locator('.history-edit').isVisible()&&await p.evaluate(()=>sessionStats(sessions[0]).vol===520);
+ await fill('.history-edit [name=r0]','10');await fill('.history-edit [name=w0]','70,5');await fill('.history-edit [name=notes]','Updated');
+ await click('.history-edit [type=submit]');await p.locator('.history-edit').waitFor({state:'hidden'});
+ result.after=await p.evaluate(()=>[sessions.length,sessions[0].id,sessionStats(sessions[0]).vol,sessions[0].notes,pendingSaves.includes('13')]);
+ await click('#history-clear');result.cleared=await p.locator('.hist-item').count();
+ await click('[data-tab="settings"]');
+ const download=p.waitForEvent('download');await click('#export-file');const file=await download;
+ const data=JSON.parse(fs.readFileSync(await file.path(),'utf8'));result.downloaded=data.sessions.length===3&&data.sessions[0].notes==='Updated'&&data.backupVersion===2;
+ await p.reload();await p.waitForSelector('[data-tab="history"]');await click('[data-tab="history"]');
+ result.reloaded=await p.evaluate(()=>sessionStats(sessions[0]).vol);
+ await click('.toggle-hist');await click('.del-sess');await p.waitForFunction(()=>sessions.length===2);
+ result.deleted=await p.evaluate(()=>pendingDeletes.includes('13')&&!pendingSaves.includes('13')&&store.get('at2_sessions',[]).length===2);
+ result.errors=errors;result.dialogs=dialogs;
+});
+report('history',result);

@@ -459,27 +459,6 @@ window.LimeRanks = (function () {
     return lang === 'en' ? meta.descEn : meta.descTr;
   }
 
-  function renderRankBadgeHtml(rankRow, opts) {
-    const o = opts && typeof opts === 'object' ? opts : {};
-    const esc = typeof o.esc === 'function' ? o.esc : defaultEsc;
-    const fmtNum = typeof o.fmtNum === 'function' ? o.fmtNum : defaultFmtNum;
-    const lang = o.lang === 'en' ? 'en' : 'tr';
-    const size = typeof o.size === 'number' && o.size > 0 ? o.size : 20;
-
-    const pts = Math.max(0, Math.round(Number(rankRow && rankRow.rank_points) || 0));
-    const meta = rankRow && rankRow.rank_tier ? getTierMeta(rankRow.rank_tier) : getTierByPoints(pts);
-    const name = tierDisplayName(meta, lang);
-    const ptsLabel = lang === 'en' ? 'pts' : 'puan';
-
-    return (
-      '<span class="rank-badge rank-tier-' + meta.tier + '">' +
-        renderSvg(meta.tier, { size: size }) +
-        '<span class="rank-badge-name">' + esc(name) + '</span>' +
-        (o.showPoints ? '<span class="rank-badge-pts">' + esc(fmtNum(pts)) + ' ' + esc(ptsLabel) + '</span>' : '') +
-      '</span>'
-    );
-  }
-
   function renderProfileRankCardHtml(rankRow, opts) {
     const o = opts && typeof opts === 'object' ? opts : {};
     const esc = typeof o.esc === 'function' ? o.esc : defaultEsc;
@@ -538,7 +517,7 @@ window.LimeRanks = (function () {
             '<b class="rank-prog-pts">' + esc(fmtNum(pts)) + ' <span>' + esc(ptsWord) + '</span></b>' +
             '<span class="rank-prog-next">' + esc(nextLabel) + '</span>' +
           '</div>' +
-          '<div class="rank-prog-bar" role="progressbar" aria-valuenow="' + prog.pct + '" aria-valuemin="0" aria-valuemax="100">' +
+          '<div class="rank-prog-bar" role="progressbar" aria-label="' + (lang === 'en' ? 'Tier progress' : 'Seviye ilerlemesi') + '" aria-valuenow="' + prog.pct + '" aria-valuemin="0" aria-valuemax="100">' +
             '<div class="rank-prog-fill" style="width:' + prog.pct + '%"></div>' +
           '</div>' +
         '</div>' +
@@ -680,7 +659,7 @@ window.LimeRanks = (function () {
               '<small>' + esc(nextText) + '</small>' +
             '</div>' +
           '</div>' +
-          '<div class="rank-prog-bar" style="margin:12px 0 14px" role="progressbar" aria-valuenow="' + prog.pct + '" aria-valuemin="0" aria-valuemax="100">' +
+          '<div class="rank-prog-bar" style="margin:12px 0 14px" role="progressbar" aria-label="' + (lang === 'en' ? 'Tier progress' : 'Seviye ilerlemesi') + '" aria-valuenow="' + prog.pct + '" aria-valuemin="0" aria-valuemax="100">' +
             '<div class="rank-prog-fill" style="width:' + prog.pct + '%"></div>' +
           '</div>' +
           '<div class="urank-stats">' +
@@ -694,13 +673,10 @@ window.LimeRanks = (function () {
   }
 
   return {
-    TIERS: TIERS,
     getTierByPoints: getTierByPoints,
     getTierMeta: getTierMeta,
-    getProgress: getProgress,
     calculateLocalRank: calculateLocalRank,
     renderSvg: renderSvg,
-    renderRankBadgeHtml: renderRankBadgeHtml,
     renderProfileRankCardHtml: renderProfileRankCardHtml,
     renderRankGuideModalHtml: renderRankGuideModalHtml,
     renderUserRankDetailModalHtml: renderUserRankDetailModalHtml,

@@ -498,18 +498,24 @@ async function* iterateGeminiSse(
   let buffer = "";
   let dataLines: string[] = [];
   let completed = false;
+  let receivedFinish = false;
 
   const flushEvent = (): string => {
     if (dataLines.length === 0) return "";
     const rawData = dataLines.join("\n").trim();
     dataLines = [];
-    if (!rawData || rawData === "[DONE]") return "";
+    if (!rawData) return "";
+    if (rawData === "[DONE]") { receivedFinish = true; return ""; }
 
     try {
       const parsed = JSON.parse(rawData);
+      const reason = parsed?.candidates?.[0]?.finishReason;
+      if (reason && reason !== "STOP") throw new Error("Incomplete response");
+      if (reason === "STOP") receivedFinish = true;
+      if (parsed?.error) throw new Error("Stream error");
       return extractPartsText(parsed);
     } catch {
-      return "";
+      throw new GeminiError("Invalid AI stream", 502, "BAD_RESPONSE");
     }
   };
 
@@ -554,6 +560,7 @@ async function* iterateGeminiSse(
 
     const trailing = flushEvent();
     if (trailing) yield trailing;
+    if (!receivedFinish) throw new GeminiError("Incomplete AI stream", 502, "BAD_RESPONSE");
   } finally {
     if (!completed) {
       await reader.cancel().catch(() => {});

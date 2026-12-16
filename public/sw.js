@@ -1,4 +1,4 @@
-const CACHE = 'antrenman-v50';
+const CACHE = 'antrenman-v51';
 const ASSETS = [
   './',
   'index.html',
@@ -7,6 +7,8 @@ const ASSETS = [
   'supabase-config.js',
   'supabase-client.js',
   'data-layer.js',
+  'local-journal.js',
+  'history-tools.js',
   'lime-ranks.js',
   'group-chat.js',
   'app.js',
@@ -26,7 +28,7 @@ self.addEventListener('install', e => {
 
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(keys =>
-    Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))
+    Promise.all(keys.filter(k => k.startsWith('antrenman-') && k !== CACHE).map(k => caches.delete(k)))
   ).then(() => self.clients.claim()));
 });
 

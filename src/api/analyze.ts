@@ -486,7 +486,9 @@ export async function handleAnalyze(
             findExMetaInProgram(matchedProg, exId) ??
             findExMetaInProgram(activeProgRow, exId) ??
             exMeta.get(exId);
-          const label = meta
+          const label = entry.nameFallback && meta?.name !== entry.nameFallback
+            ? entry.nameFallback
+            : meta
             ? `${meta.name} (${isEn ? "target" : "hedef"} ${meta.reps})`
             : entry.nameFallback || exId;
           parts.push(`${label}: ${entry.sets.join(", ")}`);
@@ -542,12 +544,15 @@ export async function handleAnalyze(
       maxOutputTokens: 1600,
     });
 
+    const first = await aiStream.next();
+    if (first.done || !first.value) throw new GeminiError("Empty AI stream", 502, "BAD_RESPONSE");
     const encoder = new TextEncoder();
 
     const body = new ReadableStream({
       async start(controller) {
-        let fullText = "";
+        let fullText = first.value;
         try {
+          controller.enqueue(encoder.encode(first.value));
           for await (const chunk of aiStream) {
             fullText += chunk;
             controller.enqueue(encoder.encode(chunk));

@@ -36,7 +36,7 @@
       if (!url || !anonKey || !Number.isFinite(cachedAt)) return null;
       if (Date.now() - cachedAt > CONFIG_CACHE_TTL_MS) return null;
       return { url: url, anonKey: anonKey };
-    } catch (_) {
+    } catch {
       return null;
     }
   }
@@ -48,7 +48,7 @@
         CONFIG_CACHE_KEY,
         JSON.stringify({ url: url, anonKey: anonKey, cachedAt: Date.now() })
       );
-    } catch (_) {
+    } catch {
       // ignore storage errors
     }
   }
@@ -56,7 +56,7 @@
   function clearCachedConfig() {
     try {
       if (global.localStorage) global.localStorage.removeItem(CONFIG_CACHE_KEY);
-    } catch (_) {
+    } catch {
       // ignore storage errors
     }
   }
@@ -87,7 +87,7 @@
       if (!url || !anonKey) return null;
       writeCachedConfig(url, anonKey);
       return { url: url, anonKey: anonKey };
-    } catch (_) {
+    } catch {
       return null;
     } finally {
       if (timer !== null) {
@@ -260,7 +260,7 @@
       if (res && res.error) {
         await client.auth.signOut();
       }
-    } catch (_) {
+    } catch {
       await client.auth.signOut();
     }
   }

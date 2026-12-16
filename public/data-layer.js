@@ -38,11 +38,35 @@ window.DataLayer = (function () {
   }
 
   function normalizeDate(val) {
-    if (typeof val === 'string') {
-      const trimmed = val.trim().slice(0, 10);
-      if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
-    }
-    return new Date().toISOString().slice(0, 10);
+    const d = typeof val === 'string' ? val.trim().slice(0, 10) : '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
+    const date = new Date(d + 'T00:00:00Z');
+    return Number.isFinite(date.getTime()) && date.toISOString().slice(0,10) === d ? d : null;
+  }
+
+  function validSet(entry) {
+    if (!entry || !/^\d+$/.test(String(entry.r ?? '').trim())) return false;
+    const reps = Number(entry.r);
+    if (!Number.isSafeInteger(reps) || reps < 1 || reps > 2147483647) return false;
+    const weight = String(entry.w ?? '').trim().replace(',', '.');
+    return !weight || (/^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(weight) && Number(weight) <= 99999.99);
+  }
+
+  function validProgram(program) {
+    if (!Array.isArray(program?.days) || !program.days.length) return false;
+    const days = new Set();
+    const key = id => typeof id === 'string' && !!id.trim() && !['__proto__','constructor','prototype'].includes(id);
+    return program.days.every(d => {
+      if (!key(d?.id) || days.has(d.id) || !Array.isArray(d.exercises) || !d.exercises.length) return false;
+      days.add(d.id);
+      const ids = new Set();
+      return d.exercises.every(ex => {
+        if (!key(ex?.id) || ids.has(ex.id) || typeof ex.name !== 'string' || !ex.name.trim() ||
+            !Number.isInteger(ex.sets) || ex.sets < 1 || ex.sets > 10) return false;
+        ids.add(ex.id);
+        return true;
+      });
+    });
   }
 
   const VALID_WALK_FEELINGS = new Set(['energized', 'normal', 'tired']);
@@ -67,7 +91,10 @@ window.DataLayer = (function () {
 
     if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) return null;
 
+    if (!normalizeDate(rawDate)) return null;
     const distNum = parseNumber(rawDist);
+    if (rawDist != null && String(rawDist).trim() &&
+        (!/^\d+(?:[.,]\d{1,2})?$/.test(String(rawDist).trim()) || distNum === null || distNum < 0 || distNum > 999.99)) return null;
     const distance_km =
       distNum !== null && Number.isFinite(distNum) && distNum >= 0 && distNum <= 999.99
         ? Math.round(distNum * 100) / 100
@@ -100,9 +127,9 @@ window.DataLayer = (function () {
       const rowsOut = [];
       let from = 0;
       while (true) {
-        const { data, error } = await client
+        const { data, error, count } = await client
           .from('workout_sets')
-          .select('session_id, exercise_id, exercise_name, set_index, weight_kg, reps')
+          .select('session_id, exercise_id, exercise_name, set_index, weight_kg, reps', { count: 'exact' })
           .in('session_id', chunk)
           .order('session_id', { ascending: true })
           .order('exercise_id', { ascending: true })
@@ -112,8 +139,9 @@ window.DataLayer = (function () {
         if (error) throw error;
         const rows = data || [];
         for (let i = 0; i < rows.length; i++) rowsOut.push(rows[i]);
-        if (rows.length < pageSize) break;
-        from += pageSize;
+        if (count != null ? rowsOut.length >= count : rows.length < pageSize) break;
+        if (!rows.length) throw new Error('Incomplete set page');
+        from += rows.length;
       }
       return rowsOut;
     }
@@ -132,6 +160,24 @@ window.DataLayer = (function () {
     return allSets;
   }
 
+  // A stable tie-breaker keeps sessions on the same date in a deterministic order.
+  async function readPages(build) {
+    const rows = [];
+    const pageSize = 250;
+    for (;;) {
+      const offset = rows.length;
+      const { data, error, count } = await build().range(offset, offset + pageSize - 1);
+      if (error) throw error;
+      if (!data?.length) {
+        if (count != null && offset < count) throw new Error('Incomplete history');
+        break;
+      }
+      rows.push(...data);
+      if (count != null ? rows.length >= count : data.length < pageSize) break;
+    }
+    return { data: rows };
+  }
+
   async function loadAllUserData(userId) {
     const client = getClient();
 
@@ -141,27 +187,27 @@ window.DataLayer = (function () {
         .select('id, email, display_name, goal_text, height_cm, weight_kg, share_history_with_group')
         .eq('id', userId)
         .maybeSingle(),
-      client
+      readPages(() => client
         .from('programs')
-        .select('id, client_id, name, description, program_json, is_active, created_at, updated_at')
+        .select('id, client_id, name, description, program_json, is_active, created_at, updated_at', { count: 'exact' })
         .eq('user_id', userId)
         .order('is_active', { ascending: false })
-        .order('updated_at', { ascending: false }),
-      client
+        .order('updated_at', { ascending: false }).order('id')),
+      readPages(() => client
         .from('workout_sessions')
         .select(
-          'id, client_id, program_id, program_client_id, workout_date, day_id, day_name, duration_min, fatigue, notes, total_sets, total_volume_kg, sore_muscles, soreness_logged_at, created_at'
+          'id, client_id, program_id, program_client_id, workout_date, day_id, day_name, duration_min, fatigue, notes, total_sets, total_volume_kg, sore_muscles, soreness_logged_at, created_at', { count: 'exact' }
         )
         .eq('user_id', userId)
         .order('workout_date', { ascending: false })
         .order('created_at', { ascending: false })
-        .limit(500),
-      client
+        .order('id')),
+      readPages(() => client
         .from('walks')
-        .select('walk_date, distance_km, feeling, tempo')
+        .select('walk_date, distance_km, feeling, tempo', { count: 'exact' })
         .eq('user_id', userId)
         .order('walk_date', { ascending: false })
-        .limit(400),
+        .order('id')),
       client
         .from('ai_analyses')
         .select('analysis_text, session_count, updated_at')
@@ -179,11 +225,19 @@ window.DataLayer = (function () {
     const sessionIds = sessionRows.map((r) => r.id);
     const setRows = await fetchSetsForSessions(client, sessionIds);
 
+    const counts = new Map();
+    for (const row of setRows) counts.set(row.session_id, (counts.get(row.session_id) || 0) + 1);
+    if (sessionRows.some(row => row.total_sets != null && Number(row.total_sets) !== (counts.get(row.id) || 0))) {
+      throw new Error('Incomplete workout snapshot');
+    }
+    const namesBySession = Object.create(null);
     const setsBySession = Object.create(null);
     for (let i = 0; i < setRows.length; i++) {
       const row = setRows[i];
       const sid = row.session_id;
-      if (!setsBySession[sid]) setsBySession[sid] = {};
+      if (!setsBySession[sid]) setsBySession[sid] = Object.create(null);
+      if (!namesBySession[sid]) namesBySession[sid] = Object.create(null);
+      namesBySession[sid][row.exercise_id] = row.exercise_name || row.exercise_id;
       if (!setsBySession[sid][row.exercise_id]) setsBySession[sid][row.exercise_id] = [];
       setsBySession[sid][row.exercise_id].push({
         w: row.weight_kg == null ? '' : String(Number(row.weight_kg)),
@@ -223,6 +277,7 @@ window.DataLayer = (function () {
       createdAt: r.created_at || undefined,
       soreMuscles: Array.isArray(r.sore_muscles) ? r.sore_muscles : [],
       sorenessLoggedAt: r.soreness_logged_at || null,
+      exerciseNames: namesBySession[r.id] || {},
       sets: setsBySession[r.id] || {},
     }));
 
@@ -274,7 +329,7 @@ window.DataLayer = (function () {
       try {
         const authRes = await client.auth.getUser();
         email = (authRes && authRes.data && authRes.data.user && authRes.data.user.email) || '';
-      } catch (_e) {
+      } catch {
         email = '';
       }
       const { error: insErr } = await client.from('profiles').upsert(
@@ -296,9 +351,9 @@ window.DataLayer = (function () {
     return { displayName, goalText, heightCm, weightKg, shareHistoryWithGroup };
   }
 
-  async function upsertPrograms(userId, list, activeClientId) {
+  async function upsertPrograms(userId, list, activeClientId, remove = []) {
     const client = getClient();
-    if (!Array.isArray(list) || list.length === 0) return [];
+    if (!Array.isArray(list)) throw new Error("Invalid programs");
 
     // Deduplicate by client_id (last write wins) to avoid Postgres upsert conflicts
     const dedupMap = new Map();
@@ -308,7 +363,7 @@ window.DataLayer = (function () {
       dedupMap.set(String(p.id), p);
     }
     const items = Array.from(dedupMap.values());
-    if (!items.length) return [];
+    if (!items.length && !activeClientId && !remove.length) return [];
 
     let targetActiveId = activeClientId ? String(activeClientId) : null;
     if (!targetActiveId) {
@@ -316,19 +371,11 @@ window.DataLayer = (function () {
       if (flagged) targetActiveId = String(flagged.id);
     }
 
-    if (targetActiveId) {
-      const { error: resetErr } = await client
-        .from('programs')
-        .update({ is_active: false })
-        .eq('user_id', userId)
-        .neq('client_id', targetActiveId);
-      if (resetErr) throw resetErr;
-    }
-
     const now = new Date().toISOString();
     const rows = items.map((p) => {
       const cid = String(p.id);
       const progJson = p.program || p.program_json || p;
+      if (!validProgram(progJson)) throw new Error('Invalid program');
       const isAct = targetActiveId ? cid === targetActiveId : !!(p.setActive || p.isActive);
       return {
         user_id: userId,
@@ -341,42 +388,15 @@ window.DataLayer = (function () {
       };
     });
 
-    const { data, error } = await client
-      .from('programs')
-      .upsert(rows, { onConflict: 'user_id,client_id' })
-      .select('id, client_id, is_active');
-
+    const { data, error } = await client.rpc('save_programs_v2', {
+      p_programs: rows, p_active: targetActiveId, p_remove: remove.map(String)
+    });
     if (error) throw error;
     return data || [];
   }
 
   async function setActiveProgram(userId, clientId) {
-    const client = getClient();
-    const now = new Date().toISOString();
-    const cid = String(clientId);
-
-    const { error: clearErr } = await client
-      .from('programs')
-      .update({ is_active: false })
-      .eq('user_id', userId);
-    if (clearErr) throw clearErr;
-
-    const { error: actErr } = await client
-      .from('programs')
-      .update({ is_active: true, updated_at: now })
-      .eq('user_id', userId)
-      .eq('client_id', cid);
-    if (actErr) throw actErr;
-  }
-
-  async function deleteProgram(userId, clientId) {
-    const client = getClient();
-    const { error } = await client
-      .from('programs')
-      .delete()
-      .eq('user_id', userId)
-      .eq('client_id', String(clientId));
-    if (error) throw error;
+    return upsertPrograms(userId, [], String(clientId));
   }
 
   async function saveSessions(userId, sessionList, resolveExerciseNameFn, resolveDayNameFn) {
@@ -393,39 +413,13 @@ window.DataLayer = (function () {
     const items = Array.from(dedupMap.values());
     if (!items.length) return {};
 
-    // Resolve optional program_id UUIDs from programs table
-    const progClientIds = [];
-    const seenProgIds = new Set();
-    for (let i = 0; i < items.length; i++) {
-      const pid = items[i].programId ? String(items[i].programId) : '';
-      if (pid && !seenProgIds.has(pid)) {
-        seenProgIds.add(pid);
-        progClientIds.push(pid);
-      }
-    }
-
-    const progUuidMap = Object.create(null);
-    if (progClientIds.length > 0) {
-      const { data: progRows, error: progErr } = await client
-        .from('programs')
-        .select('id, client_id')
-        .eq('user_id', userId)
-        .in('client_id', progClientIds);
-      if (progErr) throw progErr;
-      for (let i = 0; i < (progRows || []).length; i++) {
-        progUuidMap[progRows[i].client_id] = progRows[i].id;
-      }
-    }
-
     const sessionRows = [];
-    const parsedSetsByClientId = Object.create(null);
 
     for (let i = 0; i < items.length; i++) {
       const s = items[i];
       const clientId = String(s.id);
       const dayId = String(s.dayId || 'd1');
       const progClientId = s.programId ? String(s.programId) : null;
-      const progUuid = progClientId && progUuidMap[progClientId] ? progUuidMap[progClientId] : null;
 
       let dayName = typeof s.dayName === 'string' ? s.dayName.trim() : '';
       if (!dayName && typeof resolveDayNameFn === 'function') {
@@ -450,19 +444,14 @@ window.DataLayer = (function () {
       for (let e = 0; e < exIds.length; e++) {
         const exId = exIds[e];
         const arr = Array.isArray(setsObj[exId]) ? setsObj[exId] : [];
-        const exName =
-          typeof resolveExerciseNameFn === 'function'
-            ? resolveExerciseNameFn(exId, progClientId || undefined, dayId) || exId
-            : exId;
+        const exName = s.exerciseNames?.[exId] || (typeof resolveExerciseNameFn === 'function'
+          ? resolveExerciseNameFn(exId, progClientId || undefined, dayId) : null) || exId;
 
         let setIdx = 0;
         for (let k = 0; k < arr.length; k++) {
           const entry = arr[k];
-          if (!entry) continue;
-          const rNum = parseNumber(entry.r);
-          const reps = rNum !== null ? Math.round(rNum) : 0;
-          if (!Number.isFinite(reps) || reps <= 0) continue;
-
+          if (!validSet(entry)) throw new Error('Invalid set');
+          const reps = Number(entry.r);
           const wNum = parseNumber(entry.w);
           const weightKg = wNum !== null && wNum >= 0 ? Math.round(wNum * 100) / 100 : null;
 
@@ -480,11 +469,11 @@ window.DataLayer = (function () {
         }
       }
 
-      parsedSetsByClientId[clientId] = flatSets;
+      if (!flatSets.length || !normalizeDate(s.date)) throw new Error('Invalid workout');
 
       sessionRows.push({
         user_id: userId,
-        program_id: progUuid,
+        sets: flatSets,
         program_client_id: progClientId,
         client_id: clientId,
         workout_date: normalizeDate(s.date),
@@ -500,54 +489,14 @@ window.DataLayer = (function () {
       });
     }
 
-    const { data: upsertedSessions, error: sessErr } = await client
-      .from('workout_sessions')
-      .upsert(sessionRows, { onConflict: 'user_id,client_id' })
-      .select('id, client_id');
-
-    if (sessErr) throw sessErr;
-
-    const uuidMap = Object.create(null);
-    const sessionUuids = [];
-    for (let i = 0; i < (upsertedSessions || []).length; i++) {
-      const row = upsertedSessions[i];
-      uuidMap[row.client_id] = row.id;
-      sessionUuids.push(row.id);
+    const ids = Object.create(null);
+    for (const chunk of chunkArray(sessionRows, 50)) {
+      const { data, error } = await client.rpc('save_workouts_v2', { p_sessions: chunk });
+      if (error) throw error;
+      if (chunk.some(row => !data?.[row.client_id])) throw new Error('Incomplete workout receipt');
+      Object.assign(ids, data);
     }
-
-    // Replace sets for affected sessions cleanly to avoid duplicates
-    const uuidChunks = chunkArray(sessionUuids, 100);
-    for (let i = 0; i < uuidChunks.length; i++) {
-      const { error: delErr } = await client
-        .from('workout_sets')
-        .delete()
-        .in('session_id', uuidChunks[i]);
-      if (delErr) throw delErr;
-    }
-
-    const allSetRows = [];
-    for (let i = 0; i < sessionUuids.length; i++) {
-      const row = upsertedSessions[i];
-      const setsForSess = parsedSetsByClientId[row.client_id] || [];
-      for (let k = 0; k < setsForSess.length; k++) {
-        allSetRows.push({
-          session_id: row.id,
-          exercise_id: setsForSess[k].exercise_id,
-          exercise_name: setsForSess[k].exercise_name,
-          set_index: setsForSess[k].set_index,
-          weight_kg: setsForSess[k].weight_kg,
-          reps: setsForSess[k].reps,
-        });
-      }
-    }
-
-    const setBatches = chunkArray(allSetRows, 500);
-    for (let i = 0; i < setBatches.length; i++) {
-      const { error: insErr } = await client.from('workout_sets').insert(setBatches[i]);
-      if (insErr) throw insErr;
-    }
-
-    return uuidMap;
+    return ids;
   }
 
   async function saveSessionSoreness(userId, clientId, soreMuscles, loggedAtIso) {
@@ -587,7 +536,7 @@ window.DataLayer = (function () {
     const byDate = new Map();
     for (let i = 0; i < items.length; i++) {
       const norm = normalizeWalkEntry(items[i]);
-      if (!norm) continue;
+      if (!norm) throw new Error('Invalid walk');
       byDate.set(norm.date, {
         user_id: userId,
         walk_date: norm.date,
@@ -637,22 +586,22 @@ window.DataLayer = (function () {
     });
   }
 
-  async function fetchMyGroup(userId) {
+  async function fetchMyGroup(userId, preferredId) {
     const client = getClient();
 
     const { data: memRows, error: memErr } = await client
       .from('group_members')
-      .select('group_id, role, joined_at')
+      .select('group_id, role, joined_at, groups:group_id (id, name)')
       .eq('user_id', userId)
-      .order('joined_at', { ascending: false })
-      .limit(1);
+      .order('joined_at', { ascending: false });
 
     if (memErr) throw memErr;
     if (!memRows || memRows.length === 0) {
       return { group: null, members: [], invites: [], feed: [], hasMore: false };
     }
 
-    const groupId = memRows[0].group_id;
+    const groupId = (memRows.find(m => m.group_id === preferredId) || memRows[0]).group_id;
+    const groups = memRows.map(m => ({id:m.group_id, name:m.groups?.name || 'Group'}));
 
     const [groupRes, membersRes, invitesRes, feedRes] = await Promise.all([
       client
@@ -690,6 +639,7 @@ window.DataLayer = (function () {
 
     return {
       group: groupRes.data,
+      groups,
       members: members,
       invites: invitesRes.data || [],
       feed: feed,
@@ -1069,7 +1019,7 @@ window.DataLayer = (function () {
             }
           }
         }
-      } catch (_e) {
+      } catch {
         // ignore channel cleanup errors
       }
     }
@@ -1121,7 +1071,7 @@ window.DataLayer = (function () {
         ).catch(function () {
           isTracked = false;
         });
-      } catch (_e) {
+      } catch {
         isTracked = false;
       }
     }
@@ -1132,7 +1082,7 @@ window.DataLayer = (function () {
       if (!channel || typeof channel.untrack !== 'function') return;
       try {
         Promise.resolve(channel.untrack()).catch(function () {});
-      } catch (_e) {
+      } catch {
         // ignore untrack errors
       }
     }
@@ -1197,7 +1147,7 @@ window.DataLayer = (function () {
           } else if (channel && typeof channel.unsubscribe === 'function') {
             channel.unsubscribe();
           }
-        } catch (_e) {
+        } catch {
           // ignore cleanup errors
         }
       },
@@ -1311,32 +1261,29 @@ window.DataLayer = (function () {
       throw authErr;
     }
 
-    const maxRows =
-      typeof limit === 'number' && Number.isFinite(limit) && limit > 0
-        ? Math.min(500, Math.round(limit))
-        : 500;
-
-    const { data, count, error } = await client
-      .from('user_ranks')
-      .select('user_id, display_name, rank_points, rank_tier, scored_workouts, pr_count, weekly_bonuses, updated_at', { count: 'exact' })
-      .order('rank_points', { ascending: false })
-      .order('scored_workouts', { ascending: false })
-      .order('display_name', { ascending: true })
-      .order('updated_at', { ascending: true })
-      .limit(maxRows);
+    const maxRows = Math.max(1, Math.round(Number(limit) || 30));
+    const rows = [];
+    let totalCount = null;
+    do {
+      const end = Math.min(maxRows, rows.length + 250);
+      const {data,count,error} = await client.from('user_ranks')
+        .select('user_id, display_name, rank_points, rank_tier, scored_workouts, pr_count, weekly_bonuses, updated_at', { count: 'exact' })
+        .order('rank_points', { ascending:false }).order('scored_workouts', { ascending:false })
+        .order('display_name').order('updated_at').order('user_id')
+        .range(rows.length,end-1);
+      if (error) throw error;
+      if (count != null) totalCount = count;
+      if (!data?.length) break;
+      rows.push(...data);
+    } while (rows.length < Math.min(maxRows,totalCount ?? maxRows));
+    const { data: position, error } = await client.rpc('my_rank_position_v2');
 
     if (error) {
       console.warn('[DataLayer.fetchGlobalLeaderboard] error:', error);
       throw error;
     }
 
-    const rows = Array.isArray(data) ? data : [];
-    const totalCount =
-      typeof count === 'number' && Number.isFinite(count)
-        ? Math.max(count, rows.length)
-        : rows.length;
-
-    return { rows: rows, totalCount: totalCount };
+    return {rows, totalCount:totalCount ?? rows.length,position:Number(position) || null};
   }
 
   return {
@@ -1344,7 +1291,7 @@ window.DataLayer = (function () {
     saveProfile: saveProfile,
     upsertPrograms: upsertPrograms,
     setActiveProgram: setActiveProgram,
-    deleteProgram: deleteProgram,
+    validProgram, validSet, normalizeDate,
     saveSessions: saveSessions,
     saveSessionSoreness: saveSessionSoreness,
     deleteSession: deleteSession,

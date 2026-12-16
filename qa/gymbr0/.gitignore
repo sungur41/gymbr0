@@ -1,0 +1,9 @@
+node_modules/
+*.json
+!package.json
+!package-lock.json
+!schema-queries.json
+!tsconfig.json
+*.png
+*.log
+worker-test-*/

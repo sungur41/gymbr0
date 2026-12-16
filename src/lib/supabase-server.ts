@@ -170,12 +170,13 @@ export function sanitizeProgram(raw: unknown): WorkoutProgram | null {
     const exercises: WorkoutExercise[] = [];
     for (let eIdx = 0; eIdx < d.exercises.length; eIdx++) {
       const cleanEx = sanitizeExercise(d.exercises[eIdx], eIdx);
-      if (!cleanEx) return null;
+      if (!cleanEx || exercises.some(ex => ex.id === cleanEx.id)) return null;
       exercises.push(cleanEx);
     }
 
     const dayIdRaw = typeof d.id === "string" ? d.id.trim() : "";
     const id = toAsciiSnakeCase(dayIdRaw, `d${dIdx + 1}`);
+    if (days.some(day => day.id === id)) return null;
     const dayName =
       typeof d.name === "string" && d.name.trim()
         ? d.name.trim().slice(0, 60)

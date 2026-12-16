@@ -213,10 +213,14 @@ function buildTemplateProgram(tpl) {
 }
 
 /* ================= STORAGE & STATE ================= */
+try { window.WorkoutJournal.recover(); } catch (err) {
+  console.error('Backup recovery failed',err);
+  alert('Yedek geri yükleme tamamlanamadı. Depolama alanını kontrol et. / Backup recovery failed.');
+}
 const store = {
-  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { alert((typeof tr === 'function' ? tr('saveErr') : 'Kayıt hatası: ') + e.message); } },
-  del(k) { try { localStorage.removeItem(k); } catch (e) {} }
+  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { alert((typeof tr === 'function' ? tr('saveErr') : 'Kayıt hatası: ') + e.message); return false; } },
+  del(k) { try { localStorage.removeItem(k); } catch {} }
 };
 let lang = store.get('at2_lang', 'tr') === 'en' ? 'en' : 'tr';
 const pad = n => String(n).padStart(2, '0');
@@ -227,7 +231,7 @@ const fmtNum = n => Math.round(n || 0).toLocaleString(lang === 'en' ? 'en-US' : 
 const clone = x => JSON.parse(JSON.stringify(x));
 function num(v) {
   if (v === null || v === undefined || v === '') return null;
-  const n = parseFloat(String(v).replace(',', '.'));
+  const n = Number(String(v).trim().replace(',', '.'));
   return Number.isFinite(n) ? n : null;
 }
 const sortSessions = list => [...list].sort((a, b) =>
@@ -236,25 +240,27 @@ const sortSessions = list => [...list].sort((a, b) =>
   String(b.id).localeCompare(String(a.id))
 );
 
-let sortedSessionsCache = null;
+let sortedSessionsCache = null, sortedSource = null;
 const bestSetCache = new Map();
 const lastSetsCache = new Map();
 
 function invalidateSessionCaches() {
-  sortedSessionsCache = null;
+  sortedSessionsCache = sortedSource = null;
   bestSetCache.clear();
   lastSetsCache.clear();
 }
 
 function getSortedSessions() {
-  if (!sortedSessionsCache) {
+  if (!sortedSessionsCache || sortedSource !== sessions || sortedSessionsCache.length !== sessions.length) {
+    invalidateSessionCaches();
+    sortedSource = sessions;
     sortedSessionsCache = sortSessions(sessions);
   }
   return sortedSessionsCache;
 }
 
 let sessions = store.get('at2_sessions', null);
-if (sessions === null) {
+if (!Array.isArray(sessions)) {
   const old = store.get('at_sessions', []);
   const map = { pzt: 'd1', car: 'd2', cum: 'd3' };
   sessions = old.map((s, i) => {
@@ -303,6 +309,12 @@ let walks = normalizeWalkList(store.get('at2_walks', []));
 let active = store.get('at2_active', null);
 let onboarded = !!store.get('at2_onboarded', false);
 let programs = store.get('at2_programs', null);
+// Keep the original unrecognized payload for recovery instead of crashing the first render.
+if (Array.isArray(programs) && programs.some(p => !window.DataLayer.validProgram(p?.program))) {
+  const rescued = programs.filter(p => window.DataLayer.validProgram(p?.program));
+  if (!store.get('at2_recovery_programs', null)) store.set('at2_recovery_programs', programs);
+  programs = rescued;
+}
 let activeProgramId = store.get('at2_active_prog_id', null);
 
 const hasCustomStoredPrograms = Array.isArray(programs) && programs.length > 0 && (
@@ -313,7 +325,7 @@ const isExistingUser = onboarded || sessions.length > 0 || walks.length > 0 || !
 if (isExistingUser) {
   if (!Array.isArray(programs) || programs.length === 0) {
     const legacy = store.get('at2_program', null);
-    const baseProg = legacy && Array.isArray(legacy.days) && legacy.days.length
+    const baseProg = window.DataLayer.validProgram(legacy)
       ? clone(legacy)
       : clone(DEFAULT_PROGRAM);
     const firstId = 'legacy-default';
@@ -376,7 +388,6 @@ let saveActiveTimer = null;
 let activeSaveDirty = false;
 
 const saveSessions = () => store.set('at2_sessions', sessions);
-const saveWalks = () => store.set('at2_walks', walks);
 const saveAiCache = () => store.set('at2_ai', aiCache);
 const saveProfileLocal = () => store.set('at2_profile', profile);
 const saveActive = () => {
@@ -415,7 +426,31 @@ function saveProgramsLocal() {
   if (cur) store.set('at2_program', cur.program);
   else store.del('at2_program');
 }
+// Keep the in-progress state separately, never in another user's upload queue.
+function holdForAccount(uid) {
+  if (!uid || (!pendingCount() && !active)) return true;
+  const key = 'at2_hold_' + uid;
+  return store.set(key, {
+    at2_active:active, at2_sessions:sessions, at2_walks:walks, at2_programs:programs,
+    at2_active_prog_id:activeProgramId, at2_onboarded:onboarded, at2_profile:profile,
+    at2_pending_saves:pendingSaves, at2_pending_deletes:pendingDeletes,
+    at2_pending_walk_adds:pendingWalkAdds, at2_pending_walk_dels:pendingWalkDels,
+    at2_pending_prog_upserts:pendingProgUpserts, at2_pending_prog_deletes:pendingProgDeletes,
+    at2_pending_prog_activate:pendingProgActivate, at2_pending_profile:pendingProfile,
+    at2_db_migrated:store.get('at2_db_migrated',false)
+  });
+}
+function restoreForAccount(uid) {
+  const key = 'at2_hold_' + uid;
+  const held = store.get(key, null);
+  if (!held || pendingCount() || active || sessions.length || walks.length || onboarded) return false;
+  window.WorkoutJournal.write({ [key]:undefined, ...held, at2_last_uid:uid });
+  return true;
+}
 function resetLocalUserData() {
+  ui.historyFilter = {};
+  ui.historyLimit = 30;
+  document.querySelector('.history-edit')?.close();
   clearTimeout(saveActiveTimer);
   saveActiveTimer = null;
   activeSaveDirty = false;
@@ -462,6 +497,15 @@ function resetLocalUserData() {
     'at2_my_rank', 'at2_leaderboard', 'at2_leaderboard_total'
   ].forEach(k => store.del(k));
 }
+window.addEventListener('storage', event => {
+  if (!['at2_sessions','at2_pending_saves','at2_pending_deletes'].includes(event.key)) return;
+  if ((authState.user?.id || null) !== store.get('at2_last_uid',null)) return;
+  sessions = store.get('at2_sessions',[]);
+  pendingSaves = store.get('at2_pending_saves',[]);
+  pendingDeletes = store.get('at2_pending_deletes',[]);
+  invalidateSessionCaches();
+  if (ui.tab === 'history') render();
+});
 function saveQueue() {
   store.set('at2_pending_saves', pendingSaves);
   store.set('at2_pending_deletes', pendingDeletes);
@@ -649,7 +693,6 @@ const I18N = {
     cancelConfirm: 'Bu antrenmanda girdiğin veriler silinecek. Emin misin?',
     walkRemoveConfirm: 'Bu yürüyüş/koşu kaydını silmek istiyor musun?',
     noRepsAlert: 'Hiç tekrar girmedin. İptal etmek istiyorsan "Antrenmanı iptal et"e bas.',
-    switchProgConfirm: 'Devam eden bir antrenmanın var. Programı değiştirirsen yarım kalan antrenman sıfırlanır. Devam edilsin mi?',
     activeOverlapConfirm: '{cur} antrenmanın devam ediyor ({sets} set girili). Onu iptal edip {next}\'ü başlatmak istiyor musun?',
     walkDaysSub: '{n} gün yürüyüş/koşu',
     totalVol: 'Toplam hacim',
@@ -680,7 +723,6 @@ const I18N = {
     copiedAlert: 'Kopyalandı.',
     invalidBackup: 'Geçersiz yedek',
     impConfirm: 'Yedekteki program ve kayıtlar aktarılacak. Emin misin?',
-    impDone: 'İçe aktarıldı ve veritabanına gönderiliyor.',
     errPrefix: 'Hata: ',
     progStructErr: 'Program yapısı hatalı',
     progSavingAlert: 'Program kaydediliyor.',
@@ -745,7 +787,7 @@ const I18N = {
     templatesHead: 'Hazır Şablonlar',
     templatesSub: '1 dokunuşla ekle',
     existsPill: 'Var',
-    tplAddConfirm: '"{name}" programlarına eklensin mi? Tamam\'a basarsan hemen aktif program olur.',
+    tplAddConfirm: '"{name}" programlarına eklensin mi?',
     minOneProgAlert: 'En az bir programın kalmalı.',
     delProgConfirm: '"{name}" programını silmek istiyor musun? (Geçmiş kayıtların silinmez)',
     newProgDefault: 'Yeni Programım',
@@ -899,18 +941,21 @@ const I18N = {
     groupGifEmpty: 'Sonuç bulunamadı.',
     groupGifErr: 'GIF\'ler yüklenemedi.',
     groupSendGifErr: 'GIF gönderilemedi.',
-    onlineSub: 'Sıralama & grup',
-    onlineGoGroup: 'Gruba Git →',
-    onlineCreateJoinGroup: 'Grup Oluştur / Katıl →',
-    onlineLeaderboardTitle: 'Global Lime Sıralaması',
-    onlineLeaderboardSub: 'Tüm sporcular',
-    onlineLeaderboardEmpty: 'Henüz sıralama verisi yok.',
-    onlineLeaderboardLoading: 'Sıralama yükleniyor...',
-    onlineRefresh: 'Yenile',
-    onlineYou: 'Sen',
-    onlinePtsUnit: 'Puan',
-    rankGuideTitle: 'Rank Sistemi Nasıl Çalışır?',
-    rankDetailTitle: 'Sporcu Rankı',
+    keepDraft: 'Açık antrenmanı önce bitir veya iptal et.',
+    invalidSet: 'Tekrar pozitif tam sayı, kg ise en fazla iki ondalıklı ve sıfır veya üzeri olmalı.',
+    invalidDistance: 'Mesafe 0-999,99 km olmalı.',
+    moreRows: 'Daha fazla göster',
+    badSync: 'Kayıt eşitlenemedi. Ayarlar bölümünden tekrar dene.',
+    pendingExit: 'Bekleyen kayıtları ve açık antrenmanı bu cihazda hesabına özel saklayıp çıkmak istiyor musun?',
+    importLocal: 'Yedek cihaza aktarıldı.',
+    shareNote: 'Notu da paylaş',
+    notShared: 'Cihazda kayıtlı. Grup paylaşımı tamamlanamadı.',
+    switchGroup: 'Grup seç',
+    newActive: 'Programı şimdi etkinleştireyim mi?',
+    detailLabel: 'Antrenman ayrıntısı',
+    prLabel: 'En yüksek ağırlık veya aynı ağırlıkta daha fazla tekrar',
+    exportJson: 'Dosya indir',
+    previousSave: 'Bu hesapta bekleyen kayıtlar geri yüklendi.',
     close: 'Kapat'
   },
   en: {
@@ -1014,7 +1059,6 @@ const I18N = {
     cancelConfirm: 'Data entered in this session will be discarded. Are you sure?',
     walkRemoveConfirm: 'Remove this walk/run log?',
     noRepsAlert: 'No reps logged yet. Use "Cancel workout" to discard.',
-    switchProgConfirm: 'You have an active workout in progress. Switching programs will clear it. Continue?',
     activeOverlapConfirm: '{cur} is still in progress ({sets} sets logged). Discard it and start {next}?',
     walkDaysSub: '{n} walk/run days',
     totalVol: 'Total volume',
@@ -1045,7 +1089,6 @@ const I18N = {
     copiedAlert: 'Copied.',
     invalidBackup: 'Invalid backup',
     impConfirm: 'This will import the programs and logs from your backup. Continue?',
-    impDone: 'Imported and syncing to database.',
     errPrefix: 'Error: ',
     progStructErr: 'Invalid program structure',
     progSavingAlert: 'Saving program.',
@@ -1110,7 +1153,7 @@ const I18N = {
     templatesHead: 'Starter Templates',
     templatesSub: '1-tap add',
     existsPill: 'Added',
-    tplAddConfirm: 'Add "{name}" to your programs? Click OK to make it active right away.',
+    tplAddConfirm: 'Add "{name}" to your programs?',
     minOneProgAlert: 'You must keep at least one program.',
     delProgConfirm: 'Delete "{name}"? (Your logged workouts will not be deleted)',
     newProgDefault: 'New Program',
@@ -1264,18 +1307,21 @@ const I18N = {
     groupGifEmpty: 'No GIFs found.',
     groupGifErr: 'Could not load GIFs.',
     groupSendGifErr: 'Could not send GIF.',
-    onlineSub: 'Leaderboard & group',
-    onlineGoGroup: 'Go to Group →',
-    onlineCreateJoinGroup: 'Create / Join Group →',
-    onlineLeaderboardTitle: 'Global Lime Leaderboard',
-    onlineLeaderboardSub: 'All athletes',
-    onlineLeaderboardEmpty: 'No leaderboard data yet.',
-    onlineLeaderboardLoading: 'Loading leaderboard...',
-    onlineRefresh: 'Refresh',
-    onlineYou: 'You',
-    onlinePtsUnit: 'Pts',
-    rankGuideTitle: 'How Does the Rank System Work?',
-    rankDetailTitle: 'Athlete Rank',
+    keepDraft: 'Finish or cancel your current workout first.',
+    invalidSet: 'Use positive whole reps and nonnegative kg with up to two decimals.',
+    invalidDistance: 'Use a distance of 0-999.99 km.',
+    moreRows: 'Show more',
+    badSync: 'Sync failed. Retry in Settings.',
+    pendingExit: 'Keep pending changes and any current workout on this device for this account and sign out?',
+    importLocal: 'Backup restored on this device.',
+    shareNote: 'Also include the note',
+    notShared: 'Saved locally. Could not share to the group.',
+    switchGroup: 'Select group',
+    newActive: 'Activate this program now?',
+    detailLabel: 'Workout details',
+    prLabel: 'Highest weight or more reps at the same weight',
+    exportJson: 'Download file',
+    previousSave: 'Restored pending changes for this account.',
     close: 'Close'
   }
 };
@@ -1410,28 +1456,14 @@ function clearRankState() {
   myRankSyncGen += 1;
   leaderboardFetchPromise = null;
   rankState.myRank = null;
+  rankState.limit = 30;
+  rankState.position = null;
   rankState.leaderboard = [];
   rankState.totalCount = 0;
   rankState.loading = false;
   rankState.loaded = false;
   rankState.lastFetchAt = 0;
   rankState.error = '';
-}
-
-function sortLeaderboardRows(list) {
-  return [...list].sort((a, b) => {
-    const pa = Number(a && a.rank_points) || 0;
-    const pb = Number(b && b.rank_points) || 0;
-    if (pb !== pa) return pb - pa;
-    const sa = Number(a && a.scored_workouts) || 0;
-    const sb = Number(b && b.scored_workouts) || 0;
-    if (sb !== sa) return sb - sa;
-    const na = String((a && a.display_name) || '');
-    const nb = String((b && b.display_name) || '');
-    const nameCmp = na.localeCompare(nb, undefined, { sensitivity: 'base' });
-    if (nameCmp !== 0) return nameCmp;
-    return String((a && a.updated_at) || '').localeCompare(String((b && b.updated_at) || ''));
-  });
 }
 
 function getEffectiveMyRank() {
@@ -1458,7 +1490,7 @@ function getMyGlobalPosition() {
   const uid = String(authState.user.id);
   const list = Array.isArray(rankState.leaderboard) ? rankState.leaderboard : [];
   const idx = list.findIndex(r => r && String(r.user_id) === uid);
-  return idx >= 0 ? idx + 1 : null;
+  return idx >= 0 ? idx + 1 : rankState.position || null;
 }
 
 function getRankByUserIdMap() {
@@ -1486,15 +1518,8 @@ async function refreshMyRankSilent() {
       rankState.myRank = row;
       store.set('at2_my_rank', row);
       if (rankState.loaded) {
-        const uid = String(row.user_id);
-        const list = Array.isArray(rankState.leaderboard) ? [...rankState.leaderboard] : [];
-        const idx = list.findIndex(r => r && String(r.user_id) === uid);
-        if (idx >= 0) list[idx] = row;
-        else list.push(row);
-        rankState.leaderboard = sortLeaderboardRows(list).slice(0, 500);
-        rankState.totalCount = Math.max(Number(rankState.totalCount) || 0, rankState.leaderboard.length);
-        store.set('at2_leaderboard', rankState.leaderboard);
-        store.set('at2_leaderboard_total', rankState.totalCount);
+        rankState.lastFetchAt = 0;
+        if (ui.tab === 'group' || ui.tab === 'profile') loadLeaderboard({ force:true });
       } else {
         loadLeaderboard({ force: true });
       }
@@ -1527,9 +1552,12 @@ async function loadLeaderboard(opts) {
   }
   leaderboardFetchPromise = (async () => {
     try {
-      const res = await window.DataLayer.fetchGlobalLeaderboard(500);
+      const uidAtRequest = authState.user?.id;
+      const res = await window.DataLayer.fetchGlobalLeaderboard(rankState.limit || 30);
+      if (!uidAtRequest || authState.user?.id !== uidAtRequest) return [];
+      rankState.position = res.position || null;
       const rawRows = Array.isArray(res && res.rows) ? res.rows : (Array.isArray(res) ? res : []);
-      const clean = sortLeaderboardRows(rawRows);
+      const clean = rawRows; // Preserve the database tie order.
       const totalCount =
         res && typeof res.totalCount === 'number' && Number.isFinite(res.totalCount)
           ? Math.max(res.totalCount, clean.length)
@@ -1622,7 +1650,7 @@ function updateRestTimerUI() {
   if (btn) {
     btn.classList.toggle('active', !!started);
     const title = started ? tr('restResetTitle') : tr('restStartTitle');
-    btn.setAttribute('aria-label', title);
+    btn.removeAttribute('aria-label');
     btn.setAttribute('title', title);
   }
 }
@@ -1727,13 +1755,15 @@ function clearGroupState() {
   clearTimeout(gifSearchTimer);
   gifSearchTimer = null;
   if (groupUnsub) {
-    try { groupUnsub.unsubscribe(); } catch (_) {}
+    try { groupUnsub.unsubscribe(); } catch {}
     groupUnsub = null;
   }
   subscribedGroupId = null;
   lastGroupCatchupAt = 0;
   lastGroupFullLoadAt = 0;
   lastGroupPresenceSig = '';
+  groupState.cursor = null;
+  groupState.groups = [];
   groupState.loaded = false;
   groupState.loading = false;
   groupState.loadingMore = false;
@@ -1863,7 +1893,7 @@ function patchGroupPresenceUI(opts) {
             if (nextEmailInp) {
               nextEmailInp.focus({ preventScroll: true });
               if (typeof nextEmailInp.setSelectionRange === 'function' && restoreAsideEmail.start != null) {
-                try { nextEmailInp.setSelectionRange(restoreAsideEmail.start, restoreAsideEmail.end); } catch (_) {}
+                try { nextEmailInp.setSelectionRange(restoreAsideEmail.start, restoreAsideEmail.end); } catch {}
               }
             }
           }
@@ -2017,7 +2047,7 @@ function subscribeToActiveGroup(gid) {
   if (!gid || !window.DataLayer) return;
   const subGen = ++groupSubGen;
   if (groupUnsub) {
-    try { groupUnsub.unsubscribe(); } catch (_) {}
+    try { groupUnsub.unsubscribe(); } catch {}
     groupUnsub = null;
   }
   clearTimeout(groupReconnectTimer);
@@ -2098,7 +2128,7 @@ async function catchUpGroupFeed(opts) {
     return loadGroupData({ force });
   }
   if (groupSyncPromise) {
-    try { await groupSyncPromise; } catch (_) {}
+    try { await groupSyncPromise; } catch {}
     if (!groupState.group) return;
   }
   if (!force && Date.now() - lastGroupCatchupAt < 3000) return;
@@ -2109,30 +2139,28 @@ async function catchUpGroupFeed(opts) {
 
   groupCatchupPromise = (async () => {
     try {
-      const afterId = groupState.feed.reduce((mx, item) => {
-        const n = Number(item && item.id);
-        return Number.isFinite(n) && n > mx ? n : mx;
-      }, 0);
-
-      const tasks = [window.DataLayer.fetchGroupFeedSince(targetGroupId, afterId, 100)];
-      if (includeMembers && typeof window.DataLayer.fetchGroupMeta === 'function') {
-        tasks.push(window.DataLayer.fetchGroupMeta(targetGroupId));
+      let after = groupState.cursor ?? groupState.feed.reduce((max,row) => Math.max(max,Number(row.id) || 0),0);
+      const metaRes = includeMembers && typeof window.DataLayer.fetchGroupMeta === 'function'
+        ? await window.DataLayer.fetchGroupMeta(targetGroupId) : null;
+      let added = 0;
+      // Realtime deliveries never advance this contiguous catch-up cursor.
+      for (;;) {
+        const reply = await window.DataLayer.fetchGroupFeedSince(targetGroupId,after,100);
+        if (groupState.group?.id !== targetGroupId) return;
+        const items = reply?.items || [];
+        if (!items.length) break;
+        const next = Number(items[items.length-1].id);
+        if (!Number.isSafeInteger(next) || next <= after) throw new Error('Invalid feed cursor');
+        added += mergeFeedItems(items,{shouldScroll:ui.tab === 'group' && ui.onlineSubView === 'group',trackUnread:true});
+        groupState.cursor = after = next;
+        if (items.length < 100) break;
       }
-
-      const [feedRes, metaRes] = await Promise.all(tasks);
-      if (!groupState.group || groupState.group.id !== targetGroupId) return;
-
       let metaChanged = false;
       if (metaRes) {
         groupState.members = metaRes.members || groupState.members;
         groupState.invites = metaRes.invites || [];
         metaChanged = true;
       }
-
-      const items = (feedRes && feedRes.items) || [];
-      const added = items.length
-        ? mergeFeedItems(items, { shouldScroll: ui.tab === 'group' && ui.onlineSubView === 'group', trackUnread: true })
-        : 0;
 
       if (metaChanged && added === 0) {
         patchGroupPresenceUI({ force: true });
@@ -2152,7 +2180,7 @@ async function loadGroupData(opts) {
   if (!authState.authenticated || !authState.user || !window.DataLayer) return;
   while (groupSyncPromise) {
     if (!force) return groupSyncPromise;
-    try { await groupSyncPromise; } catch (_) {}
+    try { await groupSyncPromise; } catch {}
   }
 
   groupState.loading = true;
@@ -2161,7 +2189,10 @@ async function loadGroupData(opts) {
   groupSyncPromise = (async () => {
     try {
       const prevGid = groupState.group ? groupState.group.id : null;
-      const res = await window.DataLayer.fetchMyGroup(authState.user.id);
+      const uid = authState.user.id;
+      const res = await window.DataLayer.fetchMyGroup(uid,opts?.groupId || prevGid);
+      if (authState.user?.id !== uid) return;
+      groupState.groups = res.groups || [];
       lastGroupFullLoadAt = Date.now();
       const nextGid = res.group ? res.group.id : null;
 
@@ -2175,6 +2206,9 @@ async function loadGroupData(opts) {
         mergeFeedItems(res.feed || [], { shouldScroll: false, trackUnread: true });
       } else {
         groupState.feed = sortFeedAscending(res.feed || []);
+        groupState.cursor = Number(groupState.feed.at(-1)?.id || 0);
+        groupState.unread = 0;
+        groupState.chatDraft = '';
       }
       groupState.loaded = true;
 
@@ -2185,7 +2219,7 @@ async function loadGroupData(opts) {
           clearTimeout(groupReconnectTimer);
           groupReconnectTimer = null;
           if (groupUnsub) {
-            try { groupUnsub.unsubscribe(); } catch (_) {}
+            try { groupUnsub.unsubscribe(); } catch {}
             groupUnsub = null;
           }
           subscribedGroupId = null;
@@ -2247,6 +2281,7 @@ function syncStatusMeta() {
   if (syncState.status === 'syncing') { cls = 'sync-busy'; title = tr('syncBusyTitle'); }
   else if (syncState.status === 'auth') { cls = 'sync-err'; title = tr('syncAuthTitle'); }
   else if (syncState.status === 'guest') { cls = 'sync-guest'; title = tr('syncGuestTitle'); }
+  else if (syncState.status === 'error') { cls = 'sync-err'; title = tr('badSync'); }
   else if (p > 0 || syncState.status === 'offline') { cls = 'sync-warn'; title = tr('syncWarnTitle'); }
   return { cls, title };
 }
@@ -2305,6 +2340,7 @@ function nextDayId() {
   if (!days.length) return 'd1';
   if (!sessions.length) return days[0].id;
   const last = getSortedSessions()[0];
+  if (!last) return days[0].id;
   const idx = days.findIndex(d => d.id === last.dayId);
   if (idx < 0) return days[0].id;
   return days[(idx + 1) % days.length].id;
@@ -2322,7 +2358,7 @@ function lastSets(dayId, exId) {
 function bestSet(exId) {
   if (bestSetCache.has(exId)) return bestSetCache.get(exId);
   let best = null;
-  let bestScore = -1;
+  let bestWeight = -1, bestReps = -1;
   for (let i = 0; i < sessions.length; i++) {
     const arr = sessions[i].sets && sessions[i].sets[exId];
     if (!arr) continue;
@@ -2331,8 +2367,12 @@ function bestSet(exId) {
       const r = num(x.r);
       if (!r) continue;
       const w = num(x.w) || 0;
-      const score = w > 0 ? w * r : r;
-      if (score > bestScore) { bestScore = score; best = { w: x.w, r: x.r }; }
+      if (!window.DataLayer.validSet(x)) continue;
+      if (w > bestWeight || (w === bestWeight && r > bestReps)) {
+        bestWeight = w;
+        bestReps = r;
+        best = { w:x.w, r:x.r };
+      }
     }
   }
   bestSetCache.set(exId, best);
@@ -2372,7 +2412,7 @@ function sessionStats(s) {
   let sets = 0, vol = 0, ex = 0;
   Object.values(s.sets || {}).forEach(arr => {
     let any = false;
-    arr.forEach(x => { if (x && num(x.r)) { sets++; any = true; vol += (num(x.w) || 0) * num(x.r); } });
+    arr.forEach(x => { if (window.DataLayer.validSet(x)) { sets++; any = true; vol += (num(x.w) || 0) * num(x.r); } });
     if (any) ex++;
   });
   return { sets, vol: Math.round(vol), ex };
@@ -2476,6 +2516,11 @@ async function initAuth() {
         return;
       }
       if (event === 'SIGNED_OUT') {
+        if (!holdForAccount(prevUserId || store.get('at2_last_uid', null))) {
+          syncState.status = 'error';
+          updateSyncUI();
+          return;
+        }
         resetLocalUserData();
         store.del('at2_last_uid');
         authState.authenticated = false;
@@ -2541,33 +2586,47 @@ function openWalkModal(dateStr) {
     tempo: (existing && existing.tempo) ? existing.tempo : 'moderate',
     feeling: existing && existing.feeling ? existing.feeling : null,
     isEdit: !!existing,
-    shareToGroup: !existing && !!(groupState.group && authState.authenticated)
+    shareToGroup: false
   };
   renderModal();
 }
 
 function saveWalkEntry(dateStr, rawDistance, feeling, shouldShare, tempo) {
-  const distNum = num(rawDistance);
+  const input = String(rawDistance ?? '').trim();
+  if (!window.DataLayer.normalizeWalkEntry({ date:dateStr, distance_km:input })) {
+    alert(tr('invalidDistance'));
+    return;
+  }
+  const distNum = num(input);
   const distance_km = (distNum !== null && distNum >= 0 && distNum <= 999.99)
     ? Math.round(distNum * 100) / 100
     : null;
   const cleanFeel = (feeling === 'energized' || feeling === 'normal' || feeling === 'tired') ? feeling : null;
   const cleanTempo = (tempo === 'light' || tempo === 'moderate' || tempo === 'high') ? tempo : 'moderate';
   const entry = { date: dateStr, distance_km, feeling: cleanFeel, tempo: cleanTempo };
+  const walkGroup = groupState.group?.id;
+  const walkOwner = authState.user?.id;
   const doShare = !!(shouldShare && groupState.group && authState.authenticated && authState.user && window.DataLayer);
 
-  walks = normalizeWalkList([...walks.filter(w => w.date !== dateStr), entry]);
+  const nextWalks = normalizeWalkList([...walks.filter(w => w.date !== dateStr), entry]);
+  try {
+    window.WorkoutJournal.write({
+      at2_walks:nextWalks,
+      at2_pending_walk_adds:[...new Set([...pendingWalkAdds,dateStr])],
+      at2_pending_walk_dels:pendingWalkDels.filter(d => d !== dateStr)
+    });
+  } catch (err) { alert(tr('saveErr') + err.message); return; }
+  walks = nextWalks;
   pendingWalkDels = pendingWalkDels.filter(d => d !== dateStr);
   if (!pendingWalkAdds.includes(dateStr)) pendingWalkAdds.push(dateStr);
-  saveWalks();
-  saveQueue();
   ui.walkModal = null;
   renderModal();
   render();
   showToast(tr('walkSavedToast'));
 
   syncWithDb({ pushOnly: true }).then(async () => {
-    if (doShare && groupState.group && authState.user && window.DataLayer) {
+    if (doShare && groupState.group?.id === walkGroup && authState.user?.id === walkOwner && window.DataLayer) {
+      if (pendingWalkAdds.includes(dateStr)) { showToast(tr('notShared')); return; }
       try {
         const senderName = profile.displayName || authState.user.name || authState.user.email || tr('groupMemberFallback');
         const inserted = await window.DataLayer.shareWalkToGroup(
@@ -2578,6 +2637,7 @@ function saveWalkEntry(dateStr, rawDistance, feeling, shouldShare, tempo) {
         );
         if (inserted) appendFeedItem(inserted, false);
       } catch (err) {
+        showToast(tr('notShared'));
         console.error('shareWalkToGroup error:', err);
       }
     }
@@ -2585,11 +2645,15 @@ function saveWalkEntry(dateStr, rawDistance, feeling, shouldShare, tempo) {
 }
 
 function removeWalkEntry(dateStr) {
-  walks = walks.filter(w => w.date !== dateStr);
-  pendingWalkAdds = pendingWalkAdds.filter(d => d !== dateStr);
-  if (!pendingWalkDels.includes(dateStr)) pendingWalkDels.push(dateStr);
-  saveWalks();
-  saveQueue();
+  const next = walks.filter(w => w.date !== dateStr);
+  const adds = pendingWalkAdds.filter(d => d !== dateStr);
+  const dels = [...new Set([...pendingWalkDels,dateStr])];
+  try {
+    window.WorkoutJournal.write({at2_walks:next,at2_pending_walk_adds:adds,at2_pending_walk_dels:dels});
+  } catch (err) { alert(tr('saveErr') + err.message); return; }
+  walks = next;
+  pendingWalkAdds = adds;
+  pendingWalkDels = dels;
   ui.walkModal = null;
   renderModal();
   render();
@@ -2655,7 +2719,13 @@ async function runAiAnalysis() {
   aiError = '';
   render();
 
-  if (pendingCount() > 0) await syncWithDb({ pushOnly: true });
+  if (pendingCount() > 0) await syncWithDb({ force:true, pushOnly: true });
+  if (pendingCount() || syncState.status !== 'ok') {
+    aiLoading = false;
+    aiError = tr('badSync');
+    render();
+    return;
+  }
 
   const bodyEl = $('#ai-body');
   const metaEl = $('#ai-meta');
@@ -2667,6 +2737,7 @@ async function runAiAnalysis() {
       const el = $('#ai-body');
       if (el) { el.className = 'ai-body'; el.innerHTML = formatAiBodyHTML(acc); }
     });
+    if (!full?.trim()) throw new Error(tr("aiGenErr"));
     if (full) {
       aiCache = { text: full, updatedAt: new Date().toISOString(), sessionCount: sessions.length };
       saveAiCache();
@@ -2723,7 +2794,7 @@ function calendarCardHTML() {
       else if (hasWalk) cls += ' walk';
       else if (iso === today) cls += ' today';
       if (ui.calSelected === iso) cls += ' active-day';
-      cells += `<button type="button" class="${cls}" data-caldate="${iso}" aria-label="${fmtDate(iso)}">${d}</button>`;
+      cells += `<button type="button" class="${cls}" data-caldate="${iso}" aria-label="${d} · ${fmtDate(iso)}">${d}</button>`;
     }
   }
 
@@ -2806,6 +2877,8 @@ function dbStatusLabel() {
   if (syncState.status === 'guest') return tr('dbGuest');
   if (syncState.status === 'auth') return tr('dbAuth');
   if (syncState.status === 'offline') return tr('dbOffline');
+  if (syncState.status === 'error') return tr('badSync');
+  if (pendingCount()) return tr('syncWarnTitle');
   return tr('dbOk');
 }
 
@@ -2845,7 +2918,7 @@ function syncWithDb(opts) {
   const force = !!(opts && opts.force);
   const pushOnly = !!(opts && opts.pushOnly);
   if (syncPromise) {
-    if (force) {
+    if (force || pendingCount() > 0) {
       syncQueued = true;
       syncQueuedMode = (!pushOnly || syncQueuedMode === 'full') ? 'full' : 'push';
       return syncPromise.then(() => syncPromise || undefined);
@@ -2894,7 +2967,13 @@ async function _runSyncWithDb(opts) {
     const lastUid = store.get('at2_last_uid', null);
     const accountSwitched = Boolean(lastUid && uid && lastUid !== uid);
     if (accountSwitched) {
+      if (!holdForAccount(lastUid)) throw new Error('Cannot save previous account');
       resetLocalUserData();
+    }
+    if (uid && restoreForAccount(uid)) {
+      alert(tr('previousSave'));
+      window.location.reload();
+      return;
     }
     if (uid) store.set('at2_last_uid', uid);
 
@@ -2902,34 +2981,26 @@ async function _runSyncWithDb(opts) {
     authState.user = userObj;
 
     if (pendingProfile) {
-      await dl.saveProfile(uid, profile);
-      pendingProfile = false;
+      const sentProfile = profile;
+      await dl.saveProfile(uid, sentProfile);
+      if (authState.user?.id !== uid) return;
+      if (sentProfile === profile) pendingProfile = false;
       saveQueue();
     }
 
-    if (pendingProgDeletes.length) {
-      const toDel = [...pendingProgDeletes];
-      for (const pid of toDel) {
-        await dl.deleteProgram(uid, pid);
-        pendingProgDeletes = pendingProgDeletes.filter(x => x !== pid);
-        saveQueue();
-      }
-    }
-
-    if (pendingProgUpserts.length) {
-      const upIds = new Set(pendingProgUpserts);
-      const batch = programs.filter(p => upIds.has(p.id));
-      if (batch.length) {
-        await dl.upsertPrograms(uid, batch, activeProgramId);
-      }
-      pendingProgUpserts = pendingProgUpserts.filter(id => !upIds.has(id));
-      if (pendingProgActivate && upIds.has(pendingProgActivate)) pendingProgActivate = null;
-      saveQueue();
-    }
-
-    if (pendingProgActivate) {
-      await dl.setActiveProgram(uid, pendingProgActivate);
-      pendingProgActivate = null;
+    if (pendingProgDeletes.length || pendingProgUpserts.length || pendingProgActivate) {
+      const deletes = [...pendingProgDeletes];
+      const ids = new Set(pendingProgUpserts);
+      const batch = programs.filter(p => ids.has(p.id));
+      const activation = pendingProgActivate;
+      const activeId = activeProgramId;
+      if (batch.length || deletes.length) {
+        await dl.upsertPrograms(uid, batch, activeId, deletes);
+      } else if (activation) await dl.setActiveProgram(uid, activation);
+      if (authState.user?.id !== uid) return;
+      pendingProgDeletes = pendingProgDeletes.filter(id => !deletes.includes(id));
+      pendingProgUpserts = pendingProgUpserts.filter(id => !batch.some(p => p.id === id && programs.includes(p)));
+      if (activeProgramId === activeId && pendingProgActivate === activation) pendingProgActivate = null;
       saveQueue();
     }
 
@@ -2937,6 +3008,7 @@ async function _runSyncWithDb(opts) {
       const toDel = [...pendingDeletes];
       for (const cid of toDel) {
         await dl.deleteSession(uid, cid);
+        if (authState.user?.id !== uid) return;
         pendingDeletes = pendingDeletes.filter(x => x !== cid);
         saveQueue();
       }
@@ -2945,11 +3017,20 @@ async function _runSyncWithDb(opts) {
     if (pendingSaves.length) {
       const ids = new Set(pendingSaves.map(String));
       const batch = sessions.filter(s => ids.has(String(s.id)));
+      const snapshots = new Map(batch.map(s => [String(s.id),JSON.stringify(s)]));
+      if (batch.length !== ids.size) throw new Error('Missing queued workout');
       if (batch.length) {
         const uuidMap = await dl.saveSessions(uid, batch, resolveExNameForSync, resolveDayNameForSync);
+        if (authState.user?.id !== uid) return;
         Object.assign(lastSessionUuidMap, uuidMap || {});
       }
-      pendingSaves = pendingSaves.filter(id => !ids.has(String(id)));
+      pendingSaves = pendingSaves.filter(id => {
+        if (!ids.has(String(id))) return true;
+        const current = sessions.find(s => String(s.id) === String(id));
+        return !current || JSON.stringify(current) !== snapshots.get(String(id));
+      });
+      rankState.myRank = null;
+      void refreshMyRankSilent();
       store.set('at2_db_migrated', true);
       saveQueue();
     } else if (!store.get('at2_db_migrated', false)) {
@@ -2960,6 +3041,7 @@ async function _runSyncWithDb(opts) {
       const toDel = [...pendingWalkDels];
       for (const d of toDel) {
         await dl.deleteWalk(uid, d);
+        if (authState.user?.id !== uid) return;
         pendingWalkDels = pendingWalkDels.filter(x => x !== d);
         saveQueue();
       }
@@ -2969,11 +3051,18 @@ async function _runSyncWithDb(opts) {
       const dateList = [...new Set(pendingWalkAdds.map(x => String(typeof x === 'string' ? x : (x && x.date) || '').slice(0, 10)).filter(Boolean))];
       const payloadList = dateList.map(d => findWalk(d) || { date: d, distance_km: null, feeling: null, tempo: null });
       if (payloadList.length) await dl.addWalks(uid, payloadList);
-      const addedSet = new Set(dateList);
+      if (authState.user?.id !== uid) return;
+      const addedSet = new Set(payloadList.filter(w =>
+        JSON.stringify(w) === JSON.stringify(findWalk(w.date))).map(w => w.date));
       pendingWalkAdds = pendingWalkAdds.filter(x => !addedSet.has(String(typeof x === 'string' ? x : (x && x.date) || '').slice(0, 10)));
       saveQueue();
     }
 
+    if (pendingCount() > 0) {
+      syncState.status = 'pending';
+      updateSyncUI();
+      return;
+    }
     if (pushOnly && syncState.lastSync && !accountSwitched) {
       syncState.status = 'ok';
       syncState.lastSync = Date.now();
@@ -2981,8 +3070,19 @@ async function _runSyncWithDb(opts) {
       return;
     }
 
+    const beforeRead = localStorage.getItem('at2_sessions');
     const remote = await dl.loadAllUserData(uid);
+    // A write from a second tab can finish while this request is in flight.
+    if (beforeRead !== localStorage.getItem('at2_sessions')) {
+      syncQueued = true;
+      syncQueuedMode = 'full';
+      return;
+    }
+    if (authState.user?.id !== uid) return;
 
+    if ((remote.programs || []).some(p => !dl.validProgram(p.program))) {
+      throw new Error('Invalid remote program');
+    }
     if (remote.profile && !pendingProfile) {
       profile = {
         displayName: remote.profile.displayName || profile.displayName || userObj.name || '',
@@ -3006,9 +3106,10 @@ async function _runSyncWithDb(opts) {
     sessions.forEach(s => {
       if (saveSet.has(String(s.id)) && !delSet.has(String(s.id))) mergedMap.set(String(s.id), s);
     });
-    sessions = sortSessions([...mergedMap.values()]);
+    const nextSessions = sortSessions([...mergedMap.values()]);
+    if (!store.set('at2_sessions', nextSessions)) throw new Error('Storage full');
+    sessions = nextSessions;
     invalidateSessionCaches();
-    saveSessions();
 
     const prevTempoByDate = new Map(walks.filter(w => w && w.tempo).map(w => [w.date, w.tempo]));
     const wDel = new Set(pendingWalkDels);
@@ -3024,8 +3125,9 @@ async function _runSyncWithDb(opts) {
     walks.forEach(w => {
       if (w && wPendingSet.has(w.date) && !wDel.has(w.date)) wMergedMap.set(w.date, w);
     });
-    walks = normalizeWalkList([...wMergedMap.values()]);
-    saveWalks();
+    const nextWalks = normalizeWalkList([...wMergedMap.values()]);
+    if (!store.set('at2_walks',nextWalks)) throw new Error('Storage full');
+    walks = nextWalks;
 
     const serverProgs = Array.isArray(remote.programs) ? remote.programs : [];
     if (serverProgs.length > 0) {
@@ -3080,14 +3182,22 @@ async function _runSyncWithDb(opts) {
     }
   } catch (err) {
     if (err && (err.status === 401 || err.code === 'AUTH')) syncState.status = 'auth';
-    else syncState.status = 'offline';
+    else syncState.status = !navigator.onLine || err instanceof TypeError && /fetch|network/i.test(err.message)
+      ? 'offline' : 'error';
+    console.warn('Sync failed',err?.code || err?.status || syncState.status);
     updateSyncUI();
   }
 }
 
 /* ================= PROGRAM KÜTÜPHANESİ İŞLEMLERİ ================= */
 function addOrSaveProgram(progObj, setActive, existingId) {
+  if (!window.DataLayer.validProgram(progObj)) { alert(tr('progStructErr')); return null; }
   const id = existingId || ('prog-' + Date.now());
+  if (active && id === activeProgramId) { alert(tr('keepDraft')); return null; }
+  if (active && setActive) {
+    setActive = false;
+    showToast(tr('keepDraft'));
+  }
   const cleanName = (progObj.name || tr('newProgDefault')).trim().slice(0, 80);
   const cleanDesc = (progObj.description || '').trim().slice(0, 240);
   const entry = {
@@ -3102,11 +3212,6 @@ function addOrSaveProgram(progObj, setActive, existingId) {
   else programs.push(entry);
 
   if (setActive) {
-    if (active && active.programId !== id) {
-      active = null;
-      ui.inSession = false;
-      saveActive();
-    }
     activeProgramId = id;
     userPickedDay = false;
     ui.dayId = entry.program.days[0].id;
@@ -3125,12 +3230,7 @@ function addOrSaveProgram(progObj, setActive, existingId) {
 function switchActiveProgram(id) {
   const target = programs.find(p => p.id === id);
   if (!target || id === activeProgramId) return;
-  if (active) {
-    if (!confirm(tr('switchProgConfirm'))) return;
-    active = null;
-    ui.inSession = false;
-    saveActive();
-  }
+  if (active) { alert(tr('keepDraft')); return; }
   activeProgramId = id;
   userPickedDay = false;
   ui.dayId = target.program.days[0].id;
@@ -3145,6 +3245,7 @@ function deleteProgramById(id) {
   if (programs.length <= 1) return alert(tr('minOneProgAlert'));
   const target = programs.find(p => p.id === id);
   if (!target) return;
+  if (active && id === activeProgramId) { alert(tr('keepDraft')); return; }
   if (!confirm(tr('delProgConfirm', { name: target.name }))) return;
 
   programs = programs.filter(p => p.id !== id);
@@ -3152,7 +3253,6 @@ function deleteProgramById(id) {
   if (!pendingProgDeletes.includes(id)) pendingProgDeletes.push(id);
 
   if (activeProgramId === id) {
-    if (active) { active = null; ui.inSession = false; saveActive(); }
     activeProgramId = programs[0].id;
     userPickedDay = false;
     ui.dayId = programs[0].program.days[0].id;
@@ -3202,12 +3302,14 @@ function startWorkout() {
 function openFinishModal() {
   flushActiveSave();
   const day = dayById(active.dayId) || currentProgram().days[0];
+  const dirtySets = Object.values(active.sets).flat().filter(item => String(item.r ?? '').trim());
+  if (dirtySets.some(item => !window.DataLayer.validSet(item))) return alert(tr('invalidSet'));
   let anyReps = false;
   day.exercises.forEach(ex => {
     if ((active.sets[ex.id] || []).some(x => num(x.r))) anyReps = true;
   });
   if (!anyReps) return alert(tr('noRepsAlert'));
-  ui.finishModal = { fatigue: null, notes: '', shareToGroup: !!groupState.group };
+  ui.finishModal = { fatigue:null, notes:'', shareToGroup:false, shareNote:false, id:String(Date.now()) };
   renderModal();
 }
 
@@ -3245,7 +3347,20 @@ function buildWorkoutSummaryPayload(s, day) {
   };
 }
 
-function commitFinishWorkout() {
+let finishing = false;
+async function commitFinishWorkout() {
+  if (finishing || !ui.finishModal || !active) return;
+  finishing = true;
+  try {
+    await window.WorkoutJournal.locked(finishWorkoutLocked);
+  } catch (err) {
+    alert(tr('saveErr') + err.message);
+  } finally {
+    finishing = false;
+  }
+}
+
+function finishWorkoutLocked() {
   if (!ui.finishModal || !ui.finishModal.fatigue) return;
   flushActiveSave();
   const day = dayById(active.dayId) || currentProgram().days[0];
@@ -3255,14 +3370,19 @@ function commitFinishWorkout() {
     if (arr.length) out[ex.id] = arr;
   });
   const dur = Math.max(1, Math.round((Date.now() - active.startedAt) / 60000));
-  const id = String(Date.now());
+  const toSave = Object.values(out).flat();
+  if (!toSave.length || !toSave.every(window.DataLayer.validSet)) throw new Error(tr('invalidSet'));
+  const id = ui.finishModal.id;
   const noteText = (ui.finishModal.notes || '').trim().slice(0, 300);
+  const shareTarget = groupState.group?.id;
+  const shareOwner = authState.user?.id;
   const shouldShare = !!(ui.finishModal.shareToGroup && groupState.group && authState.authenticated);
   const s = {
     id,
     date: active.date,
     dayId: active.dayId,
     dayName: (day && day.name) || active.dayId,
+    exerciseNames: Object.fromEntries(day.exercises.map(ex => [ex.id,ex.name])),
     programId: active.programId || activeProgramId,
     sets: out,
     dur,
@@ -3272,24 +3392,32 @@ function commitFinishWorkout() {
     sorenessLoggedAt: null,
     ...(noteText ? { notes: noteText } : {})
   };
-  const summaryPayload = shouldShare ? buildWorkoutSummaryPayload(s, day) : null;
-
-  sessions = sortSessions([...sessions, s]);
+  const summaryPayload = shouldShare
+    ? buildWorkoutSummaryPayload({...s, notes:ui.finishModal.shareNote ? noteText : ''}, day) : null;
+  const disk = store.get('at2_sessions',sessions);
+  const queue = store.get('at2_pending_saves',pendingSaves).map(String);
+  const byId = new Map(disk.map(row => [String(row.id),row]));
+  if (byId.has(id)) throw new Error(tr('badSync'));
+  byId.set(id,s);
+  const next = sortSessions([...byId.values()]);
+  const nextQueue = [...new Set([...queue,id])];
+  // Write the queue first. On a quota failure the rollback leaves the draft in place.
+  window.WorkoutJournal.write({at2_pending_saves:nextQueue,at2_sessions:next});
+  sessions = next;
+  pendingSaves = nextQueue;
   invalidateSessionCaches();
-  saveSessions();
-  pendingSaves.push(id);
-  saveQueue();
   clearPendingRestTrigger();
   active = null; ui.inSession = false; ui.finishModal = null; saveActive();
   releaseWakeLock();
   userPickedDay = false;
+  ui.historyFilter = {}; ui.historyLimit = 30;
   ui.dayId = nextDayId(); ui.tab = 'history'; ui.open = id;
   renderModal();
   render(); window.scrollTo(0, 0);
 
   syncWithDb({ force: true }).then(async () => {
-    refreshMyRankSilent();
-    if (shouldShare && summaryPayload && groupState.group && authState.user && window.DataLayer) {
+    if (shouldShare && summaryPayload && groupState.group?.id === shareTarget && shareOwner && authState.user?.id === shareOwner && window.DataLayer) {
+      if (pendingSaves.includes(s.id) || !lastSessionUuidMap[s.id]) { showToast(tr('notShared')); return; }
       try {
         const senderName = profile.displayName || authState.user.name || authState.user.email || tr('groupMemberFallback');
         const inserted = await window.DataLayer.shareWorkoutToGroup(
@@ -3301,6 +3429,7 @@ function commitFinishWorkout() {
         );
         if (inserted) appendFeedItem(inserted, false);
       } catch (err) {
+        showToast(tr('notShared'));
         console.error('shareWorkoutToGroup error:', err);
       }
     }
@@ -3314,13 +3443,13 @@ function exerciseCard(ex) {
   let rows = '';
   cur.forEach((c, i) => {
     const p = prev && (prev[i] || prev[prev.length - 1]);
-    const done = !!num(c.r);
-    const pr = isSetPR(num(c.w) || 0, num(c.r) || 0, best);
+    const done = window.DataLayer.validSet(c);
+    const pr = done && isSetPR(num(c.w) || 0, num(c.r) || 0, best);
     rows += `<div class="set ${done ? 'done' : ''}${pr ? ' is-pr' : ''}" data-i="${i}">
       <span class="n">${i + 1}</span>
       <input class="w" inputmode="decimal" placeholder="kg" value="${esc(c.w)}" aria-label="kg">
       <span class="x">×</span>
-      <div class="set-r-wrap"><input class="r" inputmode="numeric" placeholder="${esc(p && p.r ? p.r : tr('repsShort'))}" value="${esc(c.r)}" aria-label="${tr('repsAria')}"><span class="set-pr-badge" aria-label="PR">PR</span></div></div>`;
+      <div class="set-r-wrap"><input class="r" inputmode="numeric" placeholder="${esc(p && p.r ? p.r : tr('repsShort'))}" value="${esc(c.r)}" aria-label="${tr('repsAria')}"><span class="set-pr-badge" title="${tr('prLabel')}" aria-label="PR">PR</span></div></div>`;
   });
   let last;
   if (prev) {
@@ -3331,7 +3460,7 @@ function exerciseCard(ex) {
   } else {
     last = `<div class="last">${tr('firstTimeHint')}</div>`;
   }
-  return `<div class="card" data-ex="${ex.id}">
+  return `<div class="card" data-ex="${esc(ex.id)}">
     <div class="ex-head"><h3>${esc(ex.name)}</h3><span class="chip ${ex.type}">${ex.sets} × ${esc(ex.reps)}</span></div>
     ${ex.note ? `<p class="note">${esc(ex.note)}</p>` : ''}${last}${rows}</div>`;
 }
@@ -3384,16 +3513,12 @@ function renderOnboarding() {
 }
 
 function getPendingSorenessSession() {
-  if (!sessions.length) return null;
-  const last = getSortedSessions()[0];
-  if (!last || last.sorenessLoggedAt) return null;
-  const tsRaw = last.createdAt || (last.date ? `${last.date}T12:00:00` : null);
-  if (!tsRaw) return null;
-  const ts = new Date(tsRaw).getTime();
-  if (!Number.isFinite(ts)) return null;
-  const ageHours = (Date.now() - ts) / 3_600_000;
-  if (ageHours < 12 || ageHours > 48) return null;
-  return last;
+  const now = Date.now();
+  return getSortedSessions().find(s => {
+    if (s.sorenessLoggedAt) return false;
+    const age = (now - Date.parse(s.createdAt || (s.date + 'T12:00:00'))) / 3600000;
+    return age >= 12 && age <= 48;
+  }) || null;
 }
 
 function sorenessCardHTML() {
@@ -3434,10 +3559,16 @@ async function saveSorenessCheckin(muscles) {
   ui.soreness.saving = true;
   render();
 
+  const prior = {soreMuscles:sess.soreMuscles, sorenessLoggedAt:sess.sorenessLoggedAt};
   sess.soreMuscles = list;
   sess.sorenessLoggedAt = loggedAt;
   invalidateSessionCaches();
-  saveSessions();
+  if (!saveSessions()) {
+    Object.assign(sess,prior);
+    ui.soreness.saving = false;
+    render();
+    return;
+  }
 
   if (authState.authenticated && authState.user && window.DataLayer) {
     try {
@@ -3510,7 +3641,7 @@ function renderWorkout() {
           </div>
           <div class="vol-right"><span class="vol-num" id="s-vol">${fmtNum(st.vol)}</span><span class="vol-unit">kg</span></div>
         </div>
-        <button type="button" class="rest-pill${restActive ? ' active' : ''}" id="rest-timer-btn" aria-label="${esc(restTitle)}" title="${esc(restTitle)}">
+        <button type="button" class="rest-pill${restActive ? ' active' : ''}" id="rest-timer-btn" title="${esc(restTitle)}">
           <span class="rest-pill-head"><span class="rest-dot" aria-hidden="true"></span><span>${esc(tr('restLabel'))}</span></span>
           <span class="rest-val" id="rest-timer">${restVal}</span>
         </button>
@@ -3553,7 +3684,7 @@ function renderWorkout() {
     const isNext = d.id === next;
     const setsCount = d.exercises.reduce((s, ex) => s + ex.sets, 0);
     const focusTag = formatShortDayFocus(d);
-    return `<button type="button" class="day-tile ${isSel ? 'selected' : ''}" data-day="${d.id}" aria-label="${esc(d.name)}">
+    return `<button type="button" class="day-tile ${isSel ? 'selected' : ''}" data-day="${esc(d.id)}" aria-pressed="${isSel}" title="${esc(d.name)}">
       <div class="day-num">${idx + 1}</div>
       ${focusTag ? `<div class="day-focus">${esc(focusTag)}</div>` : ''}
       <div class="day-tile-meta">${isNext ? `<span class="next-tag">${tr('nextTag')}</span>` : `${setsCount} ${tr('setsWord')}`}</div>
@@ -3625,6 +3756,39 @@ function renderWorkout() {
 }
 
 /* ================= GEÇMİŞ ================= */
+async function replaceHistoryRow(original, replacement) {
+  const key = String(original.id);
+  await window.WorkoutJournal.locked(() => {
+    const disk = store.get('at2_sessions',sessions);
+    const index = disk.findIndex(row => String(row.id) === key);
+    if (index === -1 || JSON.stringify(disk[index]) !== JSON.stringify(original)) {
+      throw new Error(window.HistoryTools.conflict(lang));
+    }
+    const next = disk.slice();
+    const saves = new Set(store.get('at2_pending_saves',pendingSaves).map(String));
+    const deletes = new Set(store.get('at2_pending_deletes',pendingDeletes).map(String));
+    if (replacement) {
+      next[index] = replacement;
+      saves.add(key);
+      deletes.delete(key);
+    } else {
+      next.splice(index,1);
+      saves.delete(key);
+      deletes.add(key);
+    }
+    window.WorkoutJournal.write({
+      at2_pending_saves:[...saves], at2_pending_deletes:[...deletes], at2_sessions:next
+    });
+    pendingSaves = [...saves];
+    pendingDeletes = [...deletes];
+    sessions = next;
+    invalidateSessionCaches();
+  });
+  ui.open = replacement ? key : null;
+  ui.dayId = nextDayId();
+  render();
+  void syncWithDb().then(() => refreshMyRankSilent());
+}
 function renderHistory() {
   const list = getSortedSessions();
   const vol30 = volumeSince(30);
@@ -3653,7 +3817,7 @@ function renderHistory() {
   const walkByDate = new Map(walks.map(w => [w.date, w]));
   const sessionDateSet = new Set(list.map(s => s.date));
 
-  const timeline = [];
+  let timeline = [];
   list.forEach(s => timeline.push({ kind: 'session', date: s.date, session: s }));
   walks.forEach(w => {
     if (!sessionDateSet.has(w.date)) timeline.push({ kind: 'walk', date: w.date, walk: w });
@@ -3665,7 +3829,10 @@ function renderHistory() {
     return Number(b.session?.id || 0) - Number(a.session?.id || 0);
   });
 
-  const items = timeline.map(entry => {
+  timeline = window.HistoryTools.filter(timeline,ui.historyFilter);
+  const filters = window.HistoryTools.controls(list,timeline,ui.historyFilter,lang,esc,exName);
+  const limit = ui.historyLimit || 30;
+  const items = timeline.slice(0,limit).map(entry => {
     if (entry.kind === 'walk') {
       const w = entry.walk;
       const wTag = formatWalkTag(w);
@@ -3705,18 +3872,19 @@ function renderHistory() {
         (s.notes ? `<div class="hist-note"><b>${tr('noteLabel')}</b> ${esc(s.notes)}</div>` : '') +
         order.map(id => {
           const arr = s.sets[id]; if (!arr || !arr.length) return '';
-          return `<div><b>${esc(exName(id))}</b>: ${arr.map(x => (x.w ? x.w + '×' : '') + x.r).join(' · ')}</div>`;
+          return `<div><b>${esc(s.exerciseNames?.[id] || exName(id))}</b>: ${esc(arr.map(x => (x.w ? x.w + '×' : '') + x.r).join(' · '))}</div>`;
         }).join('') +
-        `<button type="button" class="ghost danger del-sess" data-key="${key}">${IC.trash}${tr('delSessBtn')}</button></div>`;
+        `<button type="button" class="ghost edit-sess" data-key="${esc(key)}">${window.HistoryTools.editLabel(lang)}</button>
+        <button type="button" class="ghost danger del-sess"  data-key="${esc(key)}">${IC.trash}${tr('delSessBtn')}</button></div>`;
     }
-    return `<div class="hist-item" data-hist-id="${key}">
+    return `<div class="hist-item" data-hist-id="${esc(key)}">
       <div class="hist-top">
         <div class="hist-badge">${idx >= 0 ? idx + 1 : '•'}</div>
         <div class="hist-meta">
-          <div class="hist-meta-top"><b>${fmtDate(s.date)} · ${esc(day ? day.name : s.dayId)}</b>${fatBadge}${walkPill}</div>
+          <div class="hist-meta-top"><b>${fmtDate(s.date)} · ${esc(s.dayName || (day ? day.name : s.dayId))}</b>${fatBadge}${walkPill}</div>
           <div class="mini">${st.sets} ${tr('setsWord')} · ${fmtNum(st.vol)} kg${s.dur ? ' · ' + s.dur + ' ' + tr('minUnit') : ''}${isPending ? ' · ' + tr('pendingTag') : ''}</div>
         </div>
-        <button type="button" class="ghost toggle-hist" data-key="${key}">${isOpen ? IC.chevU : IC.chevD}</button>
+        <button type="button" class="ghost toggle-hist" aria-label="${tr('detailLabel')} ${fmtDate(s.date)}" aria-expanded="${isOpen}" data-key="${esc(key)}">${isOpen ? IC.chevU : IC.chevD}</button>
       </div>${det}
     </div>`;
   }).join('');
@@ -3724,7 +3892,8 @@ function renderHistory() {
   return topbar(tr('tabHistory')) +
     `<div class="desk-split">
       <div class="desk-col-side">${calHtml}${statsRow}</div>
-      <div class="desk-col-main"><div class="sec-head"><h2>${tr('recordsTitle')}</h2><span>Supabase</span></div>${items}</div>
+      <div class="desk-col-main">${filters}<div class="sec-head"><h2>${tr('recordsTitle')}</h2><span>${timeline.length}</span></div>${items}
+        ${timeline.length > limit ? `<button type="button" class="btn sec" id="history-more">${tr('moreRows')}</button>` : ''}</div>
     </div>`;
 }
 
@@ -3733,7 +3902,11 @@ function renderGroup() {
   if (!window.GroupChatUI) {
     return topbar(tr('tabGroup')) + `<div class="bcard"><p class="bcard-sub">${tr('groupLoading')}</p></div>`;
   }
-  return window.GroupChatUI.renderGroupTab(buildGroupChatCtx());
+  const picker = ui.onlineSubView === 'group' && groupState.groups?.length>1
+    ? `<label class="fl">${tr('switchGroup')}<select id="group-selector" class="inp">${groupState.groups.map(g =>
+      `<option value="${esc(g.id)}" ${g.id === groupState.group?.id ? 'selected' : ''}>${esc(g.name)}</option>`
+    ).join('')}</select></label>` : '';
+  return picker + window.GroupChatUI.renderGroupTab(buildGroupChatCtx());
 }
 
 function refreshGifGridDOM() {
@@ -3800,7 +3973,7 @@ function renderSettings() {
         <div class="sec-head"><h2>${tr('activeJsonHead')}</h2><span>${esc(cur ? cur.name : '-')}</span></div>
         <div class="bcard">
           ${cur ? `<p class="bcard-sub" style="margin:0 0 10px">${tr('activeJsonHint')}</p>
-          <textarea class="mono" id="prog-box">${esc(JSON.stringify(cur.program, null, 1))}</textarea>
+          <textarea class="mono" id="prog-box" aria-label="${tr('activeJsonHead')}">${esc(JSON.stringify(cur.program, null, 1))}</textarea>
           <div class="grid2" style="margin-top:12px">
             <button type="button" class="btn" id="prog-save">${IC.check}${tr('save')}</button>
             <button type="button" class="btn danger" id="prog-reset">${tr('defaultBtn')}</button>
@@ -3808,13 +3981,15 @@ function renderSettings() {
         </div>
 
         <div class="sec-head"><h2>${tr('backupHead')}</h2><span>JSON</span></div>
+        <p class="bcard-sub" id="backup-preview">${programs.length} ${lang==='tr'?'program':'programs'} · ${sessions.length} ${tr('tabWorkout')} · ${tr('walkDaysSub',{n:walks.length})}</p>
         <div class="bcard">
           <button type="button" class="btn sec" id="exp">${IC.copy}${tr('copyAllJson')}</button>
-          <textarea class="mono hidden" id="exp-box" readonly></textarea>
+          <button type="button" class="btn sec" id="export-file" style="margin-top:10px">${tr('exportJson')}</button>
+          <textarea class="mono hidden" id="exp-box"  readonly></textarea>
           <textarea class="mono" id="imp-box" placeholder="${tr('impPlaceholder')}" style="margin-top:12px;min-height:110px"></textarea>
           <button type="button" class="btn sec" id="imp" style="margin-top:10px">${tr('impBtn')}</button>
         </div>
-        <p class="foot-note">${tr('footNote')}</p>
+        <p class="foot-note">${tr('footNote')} · GymBr0 <span data-build>20261216.1</span></p>
       </div>
     </div>`;
 }
@@ -4260,6 +4435,8 @@ function renderModalContent(root) {
         <div class="fat-grid">${opts}</div>
         <input class="inp" id="finish-note" placeholder="${tr('modalNotePh')}" value="${esc(m.notes)}">
         ${shareToggle}
+        ${groupState.group ? `<label class="share-toggle" id="note-choice" ${m.shareToGroup ? '' : 'hidden'} style="display:${m.shareToGroup ? 'flex' : 'none'}">
+          <input type="checkbox" id="finish-share-note"${m.shareNote ? ' checked' : ''}> ${tr('shareNote')}</label>` : ''}
         <div class="grid2" style="margin-top:14px">
           <button type="button" class="btn" id="finish-confirm"${m.fatigue ? '' : ' disabled'}>${IC.check}${tr('save')}</button>
           <button type="button" class="btn sec" id="finish-cancel">${tr('backBtn')}</button>
@@ -4467,7 +4644,7 @@ function render() {
     if (nextInp) {
       nextInp.focus({ preventScroll: true });
       if (typeof nextInp.setSelectionRange === 'function' && restoreChatInput.start != null) {
-        try { nextInp.setSelectionRange(restoreChatInput.start, restoreChatInput.end); } catch (_) {}
+        try { nextInp.setSelectionRange(restoreChatInput.start, restoreChatInput.end); } catch {}
       }
     }
   }
@@ -4611,7 +4788,7 @@ view.addEventListener('input', e => {
     const arr = active.sets[card.dataset.ex]; if (!arr) return;
     const i = +row.dataset.i;
     arr[i][t.classList.contains('w') ? 'w' : 'r'] = t.value.trim().replace(',', '.');
-    const rValid = num(arr[i].r);
+    const rValid = window.DataLayer.validSet(arr[i]) ? num(arr[i].r) : null;
     row.classList.toggle('done', !!rValid);
     row.classList.toggle('is-pr', isSetPR(num(arr[i].w) || 0, rValid || 0, bestSet(card.dataset.ex)));
     saveActiveDebounced();
@@ -4682,6 +4859,10 @@ view.addEventListener('input', e => {
 
 view.addEventListener('change', e => {
   const t = e.target;
+  if (t.id === 'group-selector') {
+    loadGroupData({force:true,groupId:t.value});
+    return;
+  }
   if (ui.tab === 'workout' && active && ui.inSession && (t.classList.contains('w') || t.classList.contains('r'))) {
     commitRestTimerIfPending();
     flushActiveSave();
@@ -4720,6 +4901,16 @@ view.addEventListener('keydown', e => {
 });
 
 view.addEventListener('submit', async e => {
+  if (e.target.id === 'history-filter') {
+    e.preventDefault();
+    const filter = Object.fromEntries(new FormData(e.target));
+    if (filter.start && filter.end && filter.start > filter.end) return alert(window.HistoryTools.dateError(lang));
+    ui.historyFilter = filter;
+    ui.historyLimit = 30;
+    ui.open = null;
+    render();
+    return;
+  }
   if (e.target && e.target.id === 'auth-form') {
     e.preventDefault();
     const btn = $('#auth-login, #auth-signup, #auth-send-rec, #auth-update-pw');
@@ -4816,8 +5007,8 @@ view.addEventListener('click', async e => {
     if (!ui.aiGen.preview) return;
     const p = clone(ui.aiGen.preview);
     p.name = (ui.aiGen.previewName || p.name || tr('aiProgDefault')).trim();
-    const act = t.id === 'aigen-add-act';
-    addOrSaveProgram(p, act, null);
+    const act = t.id === 'aigen-add-act' && !active;
+    if (!addOrSaveProgram(p, act, null)) return;
     ui.aiGen = { prompt: '', loading: false, error: '', preview: null, previewName: '' };
     if (act) {
       ui.tab = 'workout';
@@ -4959,9 +5150,24 @@ view.addEventListener('click', async e => {
       if (confirm(tr('walkRemoveConfirm'))) removeWalkEntry(delWalkBtn.dataset.delwalk);
       return;
     }
+    if (t.id === 'history-clear') {
+      ui.historyFilter = {};
+      ui.historyLimit = 30;
+      render();
+      return;
+    }
+    if (t.id === 'history-more') {
+      ui.historyLimit = (ui.historyLimit || 30) + 30;
+      render();
+      return;
+    }
     const openHist = t.closest('[data-openhist]');
     if (openHist) {
+      ui.historyFilter = {};
       ui.open = openHist.dataset.openhist;
+      const targetDate = sessions.find(row => String(row.id) === ui.open)?.date;
+      if (targetDate) ui.historyLimit = Math.max(ui.historyLimit || 30,
+        sessions.filter(row => row.date >= targetDate).length + walks.filter(row => row.date >= targetDate).length);
       render();
       const targetCard = view.querySelector(`[data-hist-id="${CSS.escape(String(ui.open))}"]`);
       if (targetCard && typeof targetCard.scrollIntoView === 'function') {
@@ -4971,17 +5177,17 @@ view.addEventListener('click', async e => {
     }
     const tg = t.closest('.toggle-hist');
     if (tg) { ui.open = ui.open === tg.dataset.key ? null : tg.dataset.key; render(); return; }
-    const del = t.closest('.del-sess');
-    if (del && confirm(tr('delSessConfirm'))) {
-      const key = del.dataset.key;
-      sessions = sessions.filter(s => String(s.id) !== key);
-      invalidateSessionCaches();
-      saveSessions();
-      pendingSaves = pendingSaves.filter(x => String(x) !== key);
-      if (!pendingDeletes.includes(key)) pendingDeletes.push(key);
-      saveQueue();
-      ui.open = null; ui.dayId = nextDayId(); render();
-      syncWithDb().then(() => refreshMyRankSilent());
+    const action = t.closest('.edit-sess, .del-sess');
+    if (action) {
+      const row = sessions.find(item=>String(item.id)===action.dataset.key);
+      if (!row) return;
+      if (action.matches('.edit-sess')) {
+        window.HistoryTools.edit(row,lang,esc,exName,tr('invalidSet'),next=>replaceHistoryRow(row,next));
+      } else if (confirm(tr('delSessConfirm'))) {
+        try { await replaceHistoryRow(row,null); }
+        catch (error) { alert(error.message); }
+      }
+      return;
     }
   }
 
@@ -5003,7 +5209,18 @@ view.addEventListener('click', async e => {
       if (authState.authenticated) loadLeaderboard({ force: rankState.leaderboard.length <= 1 });
       return;
     }
+    if (t.id === 'lb-more') {
+      const top = $('.lb-scroll')?.scrollTop || 0;
+      rankState.limit = (rankState.limit || 30) + 30;
+      if (rankState.limit > rankState.leaderboard.length && rankState.leaderboard.length < rankState.totalCount) {
+        await loadLeaderboard({force:true});
+      } else render();
+      const pane = $('.lb-scroll');
+      if (pane) pane.scrollTop = top;
+      return;
+    }
     if (t.id === 'lb-refresh') {
+      rankState.limit = 30;
       loadLeaderboard({ force: true });
       return;
     }
@@ -5230,80 +5447,87 @@ view.addEventListener('click', async e => {
       else syncWithDb();
       return;
     }
-    if (t.id === 'exp') {
+    if (t.id === 'exp' || t.id === 'export-file') {
+      const data = JSON.stringify({ backupVersion:2, programs, activeProgramId, sessions, walks, profile });
+      if (t.id === 'export-file') {
+        const link = document.createElement('a');
+        link.download = 'GymBr0-' + todayISO() + '.json';
+        link.href = URL.createObjectURL(new Blob([data], {type:'application/json'}));
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+        return;
+      }
       const box = $('#exp-box'); box.classList.remove('hidden');
-      box.value = JSON.stringify({ programs, activeProgramId, sessions, walks, profile });
+      box.value = data;
       box.focus(); box.select();
-      try { navigator.clipboard.writeText(box.value).then(() => alert(tr('copiedAlert'))).catch(() => {}); } catch (err) {}
+      try { navigator.clipboard.writeText(box.value).then(() => alert(tr('copiedAlert'))).catch(() => {}); } catch {}
     }
     if (t.id === 'imp') {
       try {
         const d = JSON.parse($('#imp-box').value);
-        if (!Array.isArray(d.sessions) || (!d.program && !Array.isArray(d.programs))) throw new Error(tr('invalidBackup'));
-        if (!confirm(tr('impConfirm'))) return;
-
-        if (Array.isArray(d.programs) && d.programs.length) {
-          programs = d.programs.map((p, i) => ({
-            id: String(p.id || ('imp-' + Date.now() + '-' + i)),
-            name: String(p.name || p.program?.name || 'Program'),
-            description: String(p.description || ''),
-            isActive: !!p.isActive,
-            program: p.program
-          }));
-          activeProgramId = (programs.find(p => p.id === d.activeProgramId) || programs.find(p => p.isActive) || programs[0]).id;
-          programs.forEach(p => { if (!pendingProgUpserts.includes(p.id)) pendingProgUpserts.push(p.id); });
-          onboarded = true;
-          store.set('at2_onboarded', true);
-        } else if (d.program && Array.isArray(d.program.days)) {
-          addOrSaveProgram(d.program, true, activeProgramId);
-        }
-
-        const imported = d.sessions.map(s => ({ ...s, id: String(s.id) }));
-        const map = new Map(sessions.map(s => [String(s.id), s]));
-        imported.forEach(s => { map.set(s.id, s); if (!pendingSaves.includes(s.id)) pendingSaves.push(s.id); });
-        sessions = sortSessions([...map.values()]);
-        invalidateSessionCaches();
-        if (Array.isArray(d.walks)) {
-          const wMap = new Map(walks.map(w => [w.date, w]));
-          d.walks.forEach(item => {
-            const norm = normalizeWalk(item);
-            if (norm) {
-              wMap.set(norm.date, norm);
-              if (!pendingWalkAdds.includes(norm.date)) pendingWalkAdds.push(norm.date);
-            }
-          });
-          walks = normalizeWalkList([...wMap.values()]);
-          saveWalks();
-        }
-        if (d.profile && typeof d.profile === 'object') {
-          const hImp = num(d.profile.heightCm);
-          const wImp = num(d.profile.weightKg);
-          profile = {
-            displayName: String(d.profile.displayName || ''),
-            goalText: String(d.profile.goalText || ''),
-            heightCm: hImp !== null && hImp >= 100 && hImp <= 250 ? Math.round(hImp) : null,
-            weightKg: wImp !== null && wImp >= 25 && wImp <= 350 ? Math.round(wImp * 10) / 10 : null,
-            shareHistoryWithGroup: !!d.profile.shareHistoryWithGroup
+        if (!window.WorkoutJournal.validBackup(d)) throw new Error(tr('invalidBackup'));
+        if (active) throw new Error(tr('keepDraft'));
+        if (!confirm(tr('impConfirm') + '\n' + d.sessions.length + ' ' + tr('tabWorkout') +
+                    ' · ' + (d.walks || []).length + ' ' + tr('legWalk'))) return;
+        await window.WorkoutJournal.locked(() => {
+          const incoming = d.programs || [{ id: activeProgramId || 'legacy-default', name: d.program.name, program: d.program }];
+          const mergedPrograms = new Map(programs.map(p => [p.id,p]));
+          for (const row of incoming) {
+            const id = String(row.id);
+            mergedPrograms.set(id,{id, name:String(row.name || row.program.name || 'Program'),
+              program:row.program, description:String(row.description || '')});
+          }
+          const activeId = [d.activeProgramId, incoming.find(p => p.isActive)?.id, activeProgramId, incoming[0]?.id]
+            .map(x => x == null ? null : String(x)).find(x => mergedPrograms.has(x));
+          const nextPrograms = [...mergedPrograms.values()].map(p => ({...p, isActive:p.id === activeId}));
+          const map = new Map(store.get('at2_sessions', sessions).map(row => [String(row.id),row]));
+          d.sessions.forEach(row => map.set(String(row.id),{...row,id:String(row.id)}));
+          const nextSessions = sortSessions([...map.values()]);
+          const newWalks = (d.walks || []).map(normalizeWalk);
+          const nextWalks = normalizeWalkList([...walks,...newWalks]);
+          const nextProfile = d.profile ? {
+            displayName:String(d.profile.displayName || '').slice(0,80),
+            goalText:String(d.profile.goalText || '').slice(0,500),
+            heightCm:num(d.profile.heightCm), weightKg:num(d.profile.weightKg),
+            shareHistoryWithGroup:d.profile.shareHistoryWithGroup === true
+          } : profile;
+          const saves = [...new Set([...store.get('at2_pending_saves',pendingSaves),...d.sessions.map(x=>String(x.id))])];
+          const walkAdds = [...new Set([...pendingWalkAdds,...newWalks.map(x=>x.date)])];
+          const upserts = [...new Set([...pendingProgUpserts,...incoming.map(p=>String(p.id))])];
+          const changes = {
+            at2_programs:nextPrograms, at2_active_prog_id:activeId,
+            at2_program:mergedPrograms.get(activeId)?.program, at2_onboarded:nextPrograms.length>0,
+            at2_sessions:nextSessions, at2_walks:nextWalks, at2_profile:nextProfile,
+            at2_pending_saves:saves, at2_pending_deletes:pendingDeletes.filter(k=>!saves.includes(k)),
+            at2_pending_walk_adds:walkAdds, at2_pending_walk_dels:pendingWalkDels.filter(k=>!walkAdds.includes(k)),
+            at2_pending_prog_upserts:upserts, at2_pending_prog_deletes:pendingProgDeletes.filter(k=>!upserts.includes(k)),
+            at2_pending_prog_activate:activeId, at2_pending_profile:pendingProfile || !!d.profile
           };
-          saveProfileLocal();
-          pendingProfile = true;
-        }
-        saveProgramsLocal();
-        saveSessions();
-        saveQueue();
-        ui.dayId = nextDayId();
+          window.WorkoutJournal.write(changes,true);
+          programs=nextPrograms; activeProgramId=activeId || null; onboarded=nextPrograms.length>0;
+          sessions=nextSessions; walks=nextWalks; profile=nextProfile;
+          pendingSaves=saves; pendingDeletes=changes.at2_pending_deletes;
+          pendingWalkAdds=walkAdds; pendingWalkDels=changes.at2_pending_walk_dels;
+          pendingProgUpserts=upserts; pendingProgDeletes=changes.at2_pending_prog_deletes;
+          pendingProgActivate=activeId || null; pendingProfile=changes.at2_pending_profile;
+          invalidateSessionCaches();
+        });
+        ui.dayId=nextDayId();
         render();
-        syncWithDb();
-        alert(tr('impDone'));
+        syncWithDb({force:true});
+        showToast(tr('importLocal'));
       } catch (err) { alert(tr('errPrefix') + err.message); }
+      return;
     }
+
+
     if (t.id === 'prog-save') {
       try {
         const p = JSON.parse($('#prog-box').value);
         if (!Array.isArray(p.days) || !p.days.length || p.days.some(d => !d.id || !Array.isArray(d.exercises) || d.exercises.some(x => !x.id || !x.name || !x.sets))) {
           throw new Error(tr('progStructErr'));
         }
-        addOrSaveProgram(p, true, activeProgramId);
+        if (!addOrSaveProgram(p, true, activeProgramId)) return;
         render();
         alert(tr('progSavingAlert'));
       } catch (err) { alert(tr('errPrefix') + err.message); }
@@ -5391,7 +5615,7 @@ view.addEventListener('click', async e => {
         }
         const wasOnboarded = onboarded;
         const built = { version: 4, name, description: (ed.description || '').trim(), days: cleanDays };
-        addOrSaveProgram(built, ed.isNew || ed.id === activeProgramId || !wasOnboarded, ed.isNew ? null : ed.id);
+        if (!addOrSaveProgram(built, ed.isNew || ed.id === activeProgramId || !wasOnboarded, ed.isNew ? null : ed.id)) return;
         ui.editingProgram = null;
         if (!wasOnboarded) {
           ui.tab = 'workout';
@@ -5440,7 +5664,15 @@ view.addEventListener('click', async e => {
     const sb = window.SupabaseBridge;
     if (sb && authState.configured) {
       if (t.id === 'auth-logout') {
-        await sb.signOut().catch(() => {});
+        const leavingId = authState.user?.id || store.get('at2_last_uid', null);
+        if (pendingCount() || active) {
+          if (pendingCount()) await syncWithDb({ force:true, pushOnly:true });
+          if (pendingCount() || active) {
+            if (!leavingId || !confirm(tr('pendingExit')) || !holdForAccount(leavingId)) return;
+          }
+        }
+        try { await sb.signOut(); }
+        catch (err) { alert(translateAuthError(err)); return; }
         resetLocalUserData();
         store.del('at2_last_uid');
         authState.authenticated = false;
@@ -5594,7 +5826,8 @@ view.addEventListener('click', async e => {
       const tpl = STARTER_TEMPLATES.find(x => x.key === tplBtn.dataset.tpl);
       if (!tpl) return;
       const tName = lang === 'en' ? (tpl.nameEn || tpl.name) : tpl.name;
-      const makeActive = confirm(tr('tplAddConfirm', { name: tName }));
+      if (!confirm(tr('tplAddConfirm', { name:tName }))) return;
+      const makeActive = !active && confirm(tr('newActive'));
       const built = buildTemplateProgram(tpl);
       addOrSaveProgram(built, makeActive, null);
       if (makeActive) {
@@ -5620,7 +5853,7 @@ function copySharedProgramByItemId(rawItemId) {
   const pCopy = clone(rawProg);
   pCopy.name = (payload.name || pCopy.name || tr('newProgDefault')).trim().slice(0, 80);
   if (payload.description && !pCopy.description) pCopy.description = String(payload.description).slice(0, 240);
-  addOrSaveProgram(pCopy, false, null);
+  if (!addOrSaveProgram(pCopy, false, null)) return;
   copiedProgFeedIds.add(itemId);
   store.set('at2_copied_progs', [...copiedProgFeedIds].slice(-100));
   showToast(tr('groupProgCopiedToast', { name: pCopy.name }));
@@ -5643,7 +5876,17 @@ modalRoot.addEventListener('input', e => {
   }
 });
 modalRoot.addEventListener('change', e => {
+  if (e.target.id === 'finish-share-note' && ui.finishModal) {
+    ui.finishModal.shareNote = e.target.checked;
+    return;
+  }
   if (e.target.id === 'finish-share' && ui.finishModal) {
+    if (!e.target.checked) {
+      ui.finishModal.shareNote = false;
+      $('#finish-share-note').checked = false;
+    }
+    $('#note-choice').hidden = !e.target.checked;
+    $('#note-choice').style.display = e.target.checked ? 'flex' : 'none';
     ui.finishModal.shareToGroup = !!e.target.checked;
     const lbl = e.target.closest('.share-toggle');
     if (lbl) lbl.classList.toggle('checked', ui.finishModal.shareToGroup);
@@ -5747,7 +5990,7 @@ modalRoot.addEventListener('click', async e => {
       const pCopy = clone(rawProg);
       pCopy.name = (ap.name || pCopy.name || tr('newProgDefault')).trim().slice(0, 80);
       if (ap.description && !pCopy.description) pCopy.description = String(ap.description).slice(0, 240);
-      addOrSaveProgram(pCopy, false, null);
+      if (!addOrSaveProgram(pCopy, false, null)) return;
       copiedProgFeedIds.add(key);
       store.set('at2_copied_progs', [...copiedProgFeedIds].slice(-100));
       showToast(tr('groupProgCopiedToast', { name: pCopy.name }));
@@ -5902,7 +6145,7 @@ async function keepAwake() {
         if (wakeLockSentinel === sentinel) wakeLockSentinel = null;
       }, { once: true });
     }
-  } catch (_e) {
+  } catch {
     // ignore wakeLock errors
   } finally {
     wakeLockPending = false;

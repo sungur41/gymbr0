@@ -631,7 +631,18 @@ window.GroupChatUI = (function () {
     const auth = (ctx && ctx.authState) || {};
     const currentUserId = auth.user && auth.user.id ? String(auth.user.id) : null;
     const rs = (ctx && ctx.rankState) || {};
-    const rows = Array.isArray(rs.leaderboard) ? rs.leaderboard : [];
+    const allRows = Array.isArray(rs.leaderboard) ? rs.leaderboard : [];
+    const rows = allRows.slice(0, rs.limit || 30);
+    const symbols = new Map();
+    const badge = tier => {
+      if (!LR) return '';
+      const id = 'board-tier-' + tier;
+      if (!symbols.has(id)) {
+        const svg = LR.renderSvg(tier, {size:28});
+        symbols.set(id, '<symbol id="' + id + '" viewBox="0 0 64 64">' + svg.slice(svg.indexOf('>')+1,-6) + '</symbol>');
+      }
+      return '<svg class="lime-svg lb-lime-svg lime-tier-' + tier + '" width="28" height="28" aria-hidden="true"><use href="#' + id + '"/></svg>';
+    };
     const LR = window.LimeRanks || null;
 
     const myRank = (ctx && ctx.myRank) || rs.myRank || null;
@@ -652,7 +663,7 @@ window.GroupChatUI = (function () {
           pts: fmtNum(myPts)
         });
 
-    const totalCount = Math.max(Number(rs.totalCount) || 0, rows.length);
+    const totalCount = Math.max(Number(rs.totalCount) || 0, allRows.length);
     const totalBadgeHtml =
       auth.authenticated && (rs.loaded || totalCount > 0)
         ? '<span class="lb-total-pill">' +
@@ -709,7 +720,7 @@ window.GroupChatUI = (function () {
             const tier = Number(row && row.rank_tier) || (LR ? LR.getTierByPoints(pts).tier : 1);
             const tierMeta = LR ? LR.getTierMeta(tier) : null;
             const tierName = tierMeta ? (ctx.lang === 'en' ? tierMeta.nameEn : tierMeta.nameTr) : '';
-            const svgHtml = LR ? LR.renderSvg(tier, { size: 28, className: 'lb-lime-svg' }) : '';
+            const svgHtml = badge(tier);
             const posCls = pos <= 3 ? ' top' + pos : '';
             const dispName = (row && row.display_name) || t(ctx, 'groupMemberFallback', 'Üye', 'Member');
             const workoutsN = Number((row && row.scored_workouts) || 0);
@@ -738,9 +749,12 @@ window.GroupChatUI = (function () {
 
     return (
       '<section class="bcard lb-card">' +
+        '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>' + [...symbols.values()].join('') + '</defs></svg>' +
         fixedTopHtml +
         '<div class="lb-scroll">' +
           bodyHtml +
+          (totalCount > rows.length && auth.authenticated
+            ? '<button type="button" class="btn sec" id="lb-more"' + (rs.loading?' disabled':'') + '>' + esc(ctx.tr('moreRows')) + '</button>' : '') +
         '</div>' +
       '</section>'
     );
