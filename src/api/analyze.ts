@@ -45,6 +45,7 @@ interface ProgramExerciseShape {
   reps: string;
   type?: string;
   note?: string;
+  doubleWeight?: boolean;
 }
 
 interface ProgramShape {
@@ -150,12 +151,18 @@ function findDayNameInProgram(prog: ProgramRow | null, dayId: string): string | 
 function findExMetaInProgram(
   prog: ProgramRow | null,
   exId: string
-): { name: string; reps: string } | null {
+): { name: string; reps: string; doubleWeight?: boolean } | null {
   const days = prog?.program_json?.days;
   if (!Array.isArray(days)) return null;
   for (const d of days) {
     const ex = (d.exercises ?? []).find((e) => e.id === exId);
-    if (ex) return { name: ex.name, reps: ex.reps };
+    if (ex) {
+      return {
+        name: ex.name,
+        reps: ex.reps,
+        ...(ex.doubleWeight === true ? { doubleWeight: true } : {}),
+      };
+    }
   }
   return null;
 }
@@ -177,8 +184,9 @@ function formatActiveProgramPlan(progRow: ProgramRow | null, lang: "tr" | "en"):
         const typeLabel = ex.type === "iso"
           ? (isEn ? "iso" : "izolasyon")
           : (isEn ? "compound" : "bileşik");
+        const multLabel = ex.doubleWeight === true ? (isEn ? " (per side / 2×)" : " (çift taraf / 2×)") : "";
         const note = typeof ex.note === "string" ? ex.note.trim().slice(0, 120) : "";
-        return `${ex.name} ${ex.sets}x${ex.reps} [${typeLabel}]${note ? ` (${note})` : ""}`;
+        return `${ex.name}${multLabel} ${ex.sets}x${ex.reps} [${typeLabel}]${note ? ` (${note})` : ""}`;
       })
       .join(", ");
     lines.push(`- ${d.name}${focus}: ${exText}`);
@@ -419,7 +427,7 @@ export async function handleAnalyze(
       setRows = setsRes.data;
     }
 
-    const exMeta = new Map<string, { name: string; reps: string }>();
+    const exMeta = new Map<string, { name: string; reps: string; doubleWeight?: boolean }>();
     const progByUuid = new Map<string, ProgramRow>();
     const progByClientId = new Map<string, ProgramRow>();
     for (const r of progRows) {
@@ -427,7 +435,13 @@ export async function handleAnalyze(
       if (r.client_id) progByClientId.set(String(r.client_id), r);
       for (const d of r.program_json?.days ?? []) {
         for (const ex of d.exercises ?? []) {
-          if (!exMeta.has(ex.id)) exMeta.set(ex.id, { name: ex.name, reps: ex.reps });
+          if (!exMeta.has(ex.id)) {
+            exMeta.set(ex.id, {
+              name: ex.name,
+              reps: ex.reps,
+              ...(ex.doubleWeight === true ? { doubleWeight: true } : {}),
+            });
+          }
         }
       }
     }
@@ -486,11 +500,17 @@ export async function handleAnalyze(
             findExMetaInProgram(matchedProg, exId) ??
             findExMetaInProgram(activeProgRow, exId) ??
             exMeta.get(exId);
-          const label = entry.nameFallback && meta?.name !== entry.nameFallback
-            ? entry.nameFallback
+          const rawFallback = entry.nameFallback || "";
+          const isDoubleFromSet = /\s*\(2×\)\s*$/i.test(rawFallback);
+          const cleanFallback = rawFallback.replace(/\s*\(2×\)\s*$/i, "").trim();
+          const doubleTag = isDoubleFromSet
+            ? (isEn ? " (per side / 2×)" : " (çift taraf / 2×)")
+            : "";
+          const label = cleanFallback && meta?.name !== cleanFallback
+            ? `${cleanFallback}${doubleTag}`
             : meta
-            ? `${meta.name} (${isEn ? "target" : "hedef"} ${meta.reps})`
-            : entry.nameFallback || exId;
+            ? `${meta.name}${doubleTag} (${isEn ? "target" : "hedef"} ${meta.reps})`
+            : `${cleanFallback || exId}${doubleTag}`;
           parts.push(`${label}: ${entry.sets.join(", ")}`);
         }
       }

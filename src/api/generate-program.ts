@@ -35,7 +35,8 @@ JSON ŞEMASI:
           "sets": 3,
           "reps": "6-8",
           "type": "compound",
-          "note": "Yeni başlayanların bile kolayca anlayacağı 1 kısa form veya tempo cümlesi."
+          "note": "Yeni başlayanların bile kolayca anlayacağı 1 kısa form veya tempo cümlesi.",
+          "doubleWeight": false
         }
       ]
     }
@@ -49,7 +50,8 @@ KURALLAR:
 4. "id" alanları küçük harf ASCII snake_case olsun (ör: "incline_db_curl", "cable_lateral_raise"). Gün id'leri "d1", "d2"... olsun.
 5. "type" yalnızca "compound" (birden fazla eklemi çalıştıran ana hareketler) veya "iso" (tek kas grubuna odaklı hareketler) olabilir.
 6. "sets" 1–10 arası tam sayı olsun. "reps" kısa string olsun (ör: "8-12", "10", "12-15").
-7. "note" alanı jargonsuz, pratik ve en fazla 1 kısa Türkçe cümle olsun (ör: "Ağırlığı kontrollü indir, son 2 tekrarda formunu bozma.").`;
+7. "note" alanı jargonsuz, pratik ve en fazla 1 kısa Türkçe cümle olsun (ör: "Ağırlığı kontrollü indir, son 2 tekrarda formunu bozma.").
+8. İsteğe bağlı "doubleWeight" (boolean) alanını YALNIZCA iki ayrı dambıl veya tek kol/tek bacakla çalışılıp tek taraf kilosu girilen hareketlerde (ör: Dumbbell Curl, Dumbbell Bench Press, Cable Lateral Raise, Bulgarian Split Squat) true yap; Goblet Squat, Pullover, Seated Cable Row, barbell hareketleri ve iki tarafı tek ağırlıkla çalışan makinelerde ekleme veya false bırak.`;
 
 const SYSTEM_PROMPT_EN = `You are a practical, clear, and supportive training coach. Your job is to convert the user's training routine or goal into a clean structured JSON program.
 
@@ -73,7 +75,8 @@ JSON SCHEMA:
           "sets": 3,
           "reps": "6-8",
           "type": "compound",
-          "note": "1 short, jargon-free form or effort cue anyone can understand."
+          "note": "1 short, jargon-free form or effort cue anyone can understand.",
+          "doubleWeight": false
         }
       ]
     }
@@ -87,7 +90,8 @@ RULES:
 4. All "id" fields must be lowercase ASCII snake_case (e.g., "incline_db_curl", "cable_lateral_raise"). Day IDs must be "d1", "d2"...
 5. "type" must only be "compound" or "iso".
 6. "sets" must be an integer between 1 and 10. "reps" must be a short string (e.g., "8-12", "10", "12-15").
-7. Write "name", "description", day "name", "focus", and "note" in English; keep "note" to 1 short, plain sentence (e.g., "Lower the weight under control and keep your form steady on the last 2 reps.").`;
+7. Write "name", "description", day "name", "focus", and "note" in English; keep "note" to 1 short, plain sentence (e.g., "Lower the weight under control and keep your form steady on the last 2 reps.").
+8. Optional "doubleWeight" (boolean): set to true ONLY for movements performed with two separate dumbbells or unilateral single-arm/single-leg limbs where single-side weight is logged (e.g., Dumbbell Curl, Dumbbell Bench Press, Cable Lateral Raise, Bulgarian Split Squat — excluding Goblet Squat, Pullover, Seated Cable Row, barbell lifts, and bilateral machines); omit or set false otherwise.`;
 
 function extractJson(text: string): unknown {
   let clean = text.trim();

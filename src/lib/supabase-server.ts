@@ -9,6 +9,7 @@ export interface WorkoutExercise {
   reps: string;
   type: ExerciseType;
   note: string;
+  doubleWeight?: boolean;
 }
 
 export interface WorkoutDay {
@@ -137,7 +138,15 @@ function sanitizeExercise(raw: unknown, index: number): WorkoutExercise | null {
   const type: ExerciseType = ex.type === "iso" ? "iso" : "compound";
   const note = typeof ex.note === "string" ? ex.note.trim().slice(0, 240) : "";
 
-  return { id, name, sets, reps, type, note };
+  return {
+    id,
+    name,
+    sets,
+    reps,
+    type,
+    note,
+    ...(ex.doubleWeight === true ? { doubleWeight: true } : {}),
+  };
 }
 
 export function sanitizeProgram(raw: unknown): WorkoutProgram | null {

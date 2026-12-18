@@ -31,6 +31,14 @@ window.DataLayer = (function () {
     return token;
   }
 
+  const DOUBLE_SUFFIX_RE = /\s*\(2×\)\s*$/;
+  function stripDoubleSuffix(name) {
+    return String(name || '').replace(DOUBLE_SUFFIX_RE, '').trim();
+  }
+  function getSessionExMult(s, exId) {
+    return s && s.weightMults && Number(s.weightMults[exId]) === 2 ? 2 : 1;
+  }
+
   function parseNumber(val) {
     if (val === null || val === undefined || val === '') return null;
     const n = parseFloat(String(val).replace(',', '.'));
@@ -232,12 +240,18 @@ window.DataLayer = (function () {
     }
     const namesBySession = Object.create(null);
     const setsBySession = Object.create(null);
+    const weightMultsBySession = Object.create(null);
     for (let i = 0; i < setRows.length; i++) {
       const row = setRows[i];
       const sid = row.session_id;
       if (!setsBySession[sid]) setsBySession[sid] = Object.create(null);
       if (!namesBySession[sid]) namesBySession[sid] = Object.create(null);
-      namesBySession[sid][row.exercise_id] = row.exercise_name || row.exercise_id;
+      const rawExName = row.exercise_name || row.exercise_id;
+      if (DOUBLE_SUFFIX_RE.test(String(rawExName))) {
+        if (!weightMultsBySession[sid]) weightMultsBySession[sid] = Object.create(null);
+        weightMultsBySession[sid][row.exercise_id] = 2;
+      }
+      namesBySession[sid][row.exercise_id] = stripDoubleSuffix(rawExName) || row.exercise_id;
       if (!setsBySession[sid][row.exercise_id]) setsBySession[sid][row.exercise_id] = [];
       setsBySession[sid][row.exercise_id].push({
         w: row.weight_kg == null ? '' : String(Number(row.weight_kg)),
@@ -278,6 +292,7 @@ window.DataLayer = (function () {
       soreMuscles: Array.isArray(r.sore_muscles) ? r.sore_muscles : [],
       sorenessLoggedAt: r.soreness_logged_at || null,
       exerciseNames: namesBySession[r.id] || {},
+      ...(weightMultsBySession[r.id] ? { weightMults: weightMultsBySession[r.id] } : {}),
       sets: setsBySession[r.id] || {},
     }));
 
@@ -444,8 +459,13 @@ window.DataLayer = (function () {
       for (let e = 0; e < exIds.length; e++) {
         const exId = exIds[e];
         const arr = Array.isArray(setsObj[exId]) ? setsObj[exId] : [];
-        const exName = s.exerciseNames?.[exId] || (typeof resolveExerciseNameFn === 'function'
+        const rawBaseName = s.exerciseNames?.[exId] || (typeof resolveExerciseNameFn === 'function'
           ? resolveExerciseNameFn(exId, progClientId || undefined, dayId) : null) || exId;
+        const baseName = stripDoubleSuffix(rawBaseName) || String(exId);
+        const mult = getSessionExMult(s, exId);
+        const storedExName = mult === 2
+          ? baseName.slice(0, 134) + ' (2×)'
+          : baseName.slice(0, 140);
 
         let setIdx = 0;
         for (let k = 0; k < arr.length; k++) {
@@ -456,11 +476,11 @@ window.DataLayer = (function () {
           const weightKg = wNum !== null && wNum >= 0 ? Math.round(wNum * 100) / 100 : null;
 
           totalSets += 1;
-          totalVolume += (weightKg || 0) * reps;
+          totalVolume += (weightKg || 0) * reps * mult;
 
           flatSets.push({
             exercise_id: exId,
-            exercise_name: String(exName).slice(0, 140),
+            exercise_name: storedExName,
             set_index: setIdx,
             weight_kg: weightKg,
             reps: reps,

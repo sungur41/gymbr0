@@ -243,6 +243,10 @@ const sortSessions = list => [...list].sort((a, b) =>
 let sortedSessionsCache = null, sortedSource = null;
 const bestSetCache = new Map();
 const lastSetsCache = new Map();
+let exWeightMults = (() => {
+  const raw = store.get('at2_ex_mults', {});
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+})();
 
 function invalidateSessionCaches() {
   sortedSessionsCache = sortedSource = null;
@@ -457,6 +461,7 @@ function resetLocalUserData() {
   if (typeof clearPendingRestTrigger === 'function') clearPendingRestTrigger();
   sessions = [];
   invalidateSessionCaches();
+  exWeightMults = {};
   walks = [];
   active = null;
   if (typeof releaseWakeLock === 'function') releaseWakeLock();
@@ -494,7 +499,7 @@ function resetLocalUserData() {
     'at2_pending_walk_adds', 'at2_pending_walk_dels',
     'at2_pending_prog_upserts', 'at2_pending_prog_deletes',
     'at2_pending_prog_activate', 'at2_pending_profile',
-    'at2_my_rank', 'at2_leaderboard', 'at2_leaderboard_total'
+    'at2_my_rank', 'at2_leaderboard', 'at2_leaderboard_total', 'at2_ex_mults'
   ].forEach(k => store.del(k));
 }
 window.addEventListener('storage', event => {
@@ -956,7 +961,13 @@ const I18N = {
     prLabel: 'En yüksek ağırlık veya aynı ağırlıkta daha fazla tekrar',
     exportJson: 'Dosya indir',
     previousSave: 'Bu hesapta bekleyen kayıtlar geri yüklendi.',
-    close: 'Kapat'
+    close: 'Kapat',
+    multToggleTitle: 'Çift taraf (2×) hacim çarpanı',
+    multHint: 'Tek taraf kilo & tekrar gir · hacim ×2',
+    kgCol: 'KG',
+    kgDoubleCol: 'KG (×2)',
+    repsCol: 'TEKRAR',
+    finishSummaryLine: '{sets} set · {vol} kg toplam hacim'
   },
   en: {
     tabWorkout: 'Workouts',
@@ -1322,7 +1333,13 @@ const I18N = {
     prLabel: 'Highest weight or more reps at the same weight',
     exportJson: 'Download file',
     previousSave: 'Restored pending changes for this account.',
-    close: 'Close'
+    close: 'Close',
+    multToggleTitle: 'Double-side (2×) volume multiplier',
+    multHint: 'Enter single-side weight & reps · volume ×2',
+    kgCol: 'KG',
+    kgDoubleCol: 'KG (×2)',
+    repsCol: 'REPS',
+    finishSummaryLine: '{sets} sets · {vol} kg total volume'
   }
 };
 
@@ -2345,23 +2362,62 @@ function nextDayId() {
   if (idx < 0) return days[0].id;
   return days[(idx + 1) % days.length].id;
 }
-function lastSets(dayId, exId) {
+function normExMultKey(name) {
+  return String(name || '').trim().toLocaleLowerCase('tr-TR').replace(/\s+/g, ' ');
+}
+function normalizeWeightMult(v) {
+  return Number(v) === 2 ? 2 : 1;
+}
+function getSessionExMult(s, exId) {
+  return s && s.weightMults && Number(s.weightMults[exId]) === 2 ? 2 : 1;
+}
+function resolveInitialExMult(ex) {
+  if (!ex) return 1;
+  const k = normExMultKey(ex.name);
+  if (k && Object.prototype.hasOwnProperty.call(exWeightMults, k)) {
+    return normalizeWeightMult(exWeightMults[k]);
+  }
+  return ex.doubleWeight === true ? 2 : 1;
+}
+function calcSetVolume(setObj, weightMult) {
+  if (!window.DataLayer.validSet(setObj)) return 0;
+  return (num(setObj.w) || 0) * (num(setObj.r) || 0) * normalizeWeightMult(weightMult);
+}
+function calcSessionVolume(s) {
+  let vol = 0;
+  Object.entries((s && s.sets) || {}).forEach(([exId, arr]) => {
+    const mult = getSessionExMult(s, exId);
+    (Array.isArray(arr) ? arr : []).forEach(x => {
+      vol += calcSetVolume(x, mult);
+    });
+  });
+  return Math.round(vol);
+}
+function lastSetsMeta(dayId, exId) {
   const cacheKey = dayId + '::' + exId;
   if (lastSetsCache.has(cacheKey)) return lastSetsCache.get(cacheKey);
   const sorted = getSortedSessions();
   let found = sorted.find(s => s.dayId === dayId && s.sets[exId] && s.sets[exId].length);
   if (!found) found = sorted.find(s => s.sets[exId] && s.sets[exId].length);
-  const res = found ? found.sets[exId] : null;
+  const res = found ? { sets: found.sets[exId], weightMult: getSessionExMult(found, exId) } : null;
   lastSetsCache.set(cacheKey, res);
   return res;
 }
-function bestSet(exId) {
-  if (bestSetCache.has(exId)) return bestSetCache.get(exId);
+function lastSets(dayId, exId) {
+  const meta = lastSetsMeta(dayId, exId);
+  return meta ? meta.sets : null;
+}
+function bestSet(exId, targetMult) {
+  const hasFilter = targetMult === 1 || targetMult === 2;
+  const cacheKey = hasFilter ? (exId + '::' + targetMult) : exId;
+  if (bestSetCache.has(cacheKey)) return bestSetCache.get(cacheKey);
   let best = null;
   let bestWeight = -1, bestReps = -1;
   for (let i = 0; i < sessions.length; i++) {
-    const arr = sessions[i].sets && sessions[i].sets[exId];
+    const sess = sessions[i];
+    const arr = sess.sets && sess.sets[exId];
     if (!arr) continue;
+    if (hasFilter && getSessionExMult(sess, exId) !== targetMult) continue;
     for (let j = 0; j < arr.length; j++) {
       const x = arr[j];
       const r = num(x.r);
@@ -2375,7 +2431,7 @@ function bestSet(exId) {
       }
     }
   }
-  bestSetCache.set(exId, best);
+  bestSetCache.set(cacheKey, best);
   return best;
 }
 function findDayInAllPrograms(dayId, programId) {
@@ -2409,13 +2465,15 @@ function exName(id) {
   return id;
 }
 function sessionStats(s) {
-  let sets = 0, vol = 0, ex = 0;
-  Object.values(s.sets || {}).forEach(arr => {
+  let sets = 0, ex = 0;
+  Object.values((s && s.sets) || {}).forEach(arr => {
     let any = false;
-    arr.forEach(x => { if (window.DataLayer.validSet(x)) { sets++; any = true; vol += (num(x.w) || 0) * num(x.r); } });
+    (Array.isArray(arr) ? arr : []).forEach(x => {
+      if (window.DataLayer.validSet(x)) { sets++; any = true; }
+    });
     if (any) ex++;
   });
-  return { sets, vol: Math.round(vol), ex };
+  return { sets, vol: calcSessionVolume(s), ex };
 }
 function volumeSince(days) {
   const cut = daysAgoISO(days - 1);
@@ -3096,10 +3154,15 @@ async function _runSyncWithDb(opts) {
 
     const delSet = new Set(pendingDeletes.map(String));
     const saveSet = new Set(pendingSaves.map(String));
+    const localById = new Map(sessions.map(s => [String(s.id), s]));
     const mergedMap = new Map();
     (remote.sessions || []).forEach(s => {
       if (!delSet.has(s.id)) {
-        mergedMap.set(s.id, s);
+        const localPrev = localById.get(String(s.id));
+        const merged = !s.weightMults && localPrev && localPrev.weightMults
+          ? { ...s, weightMults: localPrev.weightMults }
+          : s;
+        mergedMap.set(s.id, merged);
         if (s.dbId) lastSessionUuidMap[s.id] = s.dbId;
       }
     });
@@ -3275,7 +3338,7 @@ function startWorkout() {
       return;
     }
     const curDay = dayById(active.dayId);
-    const st = sessionStats({ sets: active.sets });
+    const st = sessionStats(active);
     const msg = tr('activeOverlapConfirm', {
       cur: curDay ? curDay.name : active.dayId,
       sets: st.sets,
@@ -3285,6 +3348,7 @@ function startWorkout() {
   }
 
   const sets = {};
+  const weightMults = {};
   targetDay.exercises.forEach(ex => {
     const prev = lastSets(targetDay.id, ex.id);
     sets[ex.id] = [];
@@ -3292,9 +3356,11 @@ function startWorkout() {
       const p = prev && (prev[i] || prev[prev.length - 1]);
       sets[ex.id].push({ w: p && p.w !== undefined ? String(p.w) : '', r: '' });
     }
+    const mult = resolveInitialExMult(ex);
+    if (mult === 2) weightMults[ex.id] = 2;
   });
   clearPendingRestTrigger();
-  active = { dayId: targetDay.id, programId: progObj.id, date: todayISO(), startedAt: Date.now(), restStartedAt: null, sets };
+  active = { dayId: targetDay.id, programId: progObj.id, date: todayISO(), startedAt: Date.now(), restStartedAt: null, sets, weightMults };
   ui.inSession = true;
   saveActive(); render(); window.scrollTo(0, 0); keepAwake();
 }
@@ -3328,10 +3394,11 @@ function buildWorkoutSummaryPayload(s, day) {
         const sc = (w > 0 ? w * r : r) + r * 0.001;
         if (sc > bestSc) { bestSc = sc; best = x; }
       });
+      const mult = getSessionExMult(s, ex.id);
       const setsSummary = best
-        ? `${arr.length}×${best.r}${best.w ? ' · ' + best.w + 'kg' : ''}`
+        ? `${arr.length}×${best.r}${best.w ? ' · ' + best.w + 'kg' + (mult === 2 ? ' (2×)' : '') : ''}`
         : `${arr.length} ${tr('setsWord')}`;
-      return { name: ex.name, setsSummary };
+      return { name: ex.name, setsSummary, ...(mult === 2 ? { weightMult: 2 } : {}) };
     })
     .filter(Boolean);
 
@@ -3365,9 +3432,13 @@ function finishWorkoutLocked() {
   flushActiveSave();
   const day = dayById(active.dayId) || currentProgram().days[0];
   const out = {};
+  const sessionMults = {};
   day.exercises.forEach(ex => {
     const arr = (active.sets[ex.id] || []).filter(x => num(x.r)).map(x => ({ w: x.w, r: x.r }));
-    if (arr.length) out[ex.id] = arr;
+    if (arr.length) {
+      out[ex.id] = arr;
+      if (getSessionExMult(active, ex.id) === 2) sessionMults[ex.id] = 2;
+    }
   });
   const dur = Math.max(1, Math.round((Date.now() - active.startedAt) / 60000));
   const toSave = Object.values(out).flat();
@@ -3383,6 +3454,7 @@ function finishWorkoutLocked() {
     dayId: active.dayId,
     dayName: (day && day.name) || active.dayId,
     exerciseNames: Object.fromEntries(day.exercises.map(ex => [ex.id,ex.name])),
+    ...(Object.keys(sessionMults).length ? { weightMults: sessionMults } : {}),
     programId: active.programId || activeProgramId,
     sets: out,
     dur,
@@ -3436,10 +3508,38 @@ function finishWorkoutLocked() {
   });
 }
 
+function formatBestSetTag(best, mult) {
+  if (!best || (!best.w && !best.r)) return '';
+  const txt = best.w
+    ? (mult === 2 ? `${best.w} kg (2×) × ${best.r}` : `${best.w}×${best.r}`)
+    : String(best.r);
+  return tr('bestTag', { v: txt });
+}
+
+function updateActiveVolumeDOM() {
+  if (!active) return;
+  const volCard = $('.vol-card[data-total-sets]');
+  let totalSets = volCard ? Number(volCard.dataset.totalSets) : NaN;
+  if (!Number.isFinite(totalSets)) {
+    const day = dayById(active.dayId) || currentProgram().days[0];
+    totalSets = day.exercises.reduce((sum, ex) => sum + ex.sets, 0);
+  }
+  const st = sessionStats(active);
+  const pct = totalSets ? Math.min(100, Math.round((st.sets / totalSets) * 100)) : 0;
+  const setsEl = $('#s-sets'), volEl = $('#s-vol'), fillEl = $('#a-fill');
+  if (setsEl) setsEl.textContent = tr('setsProgress', { sets: st.sets, total: totalSets, ex: st.ex });
+  if (volEl) volEl.textContent = fmtNum(st.vol);
+  if (fillEl) fillEl.style.width = pct + '%';
+}
+
 function exerciseCard(ex) {
   const cur = active.sets[ex.id] || [];
-  const prev = lastSets(active.dayId, ex.id);
-  const best = bestSet(ex.id);
+  const curMult = getSessionExMult(active, ex.id);
+  const isDouble = curMult === 2;
+  const prevMeta = lastSetsMeta(active.dayId, ex.id);
+  const prev = prevMeta ? prevMeta.sets : null;
+  const prevMult = prevMeta ? prevMeta.weightMult : 1;
+  const best = bestSet(ex.id, curMult);
   let rows = '';
   cur.forEach((c, i) => {
     const p = prev && (prev[i] || prev[prev.length - 1]);
@@ -3455,14 +3555,33 @@ function exerciseCard(ex) {
   if (prev) {
     const top = topReps(ex.reps);
     const hit = prev.length >= ex.sets && prev.slice(0, ex.sets).every(x => (num(x.r) || 0) >= top);
-    const prTxt = best && (best.w || best.r) ? `<span class="pr-tag">${tr('bestTag', { v: (best.w ? best.w + '×' : '') + best.r })}</span>` : '';
-    last = `<div class="last">${tr('lastLine', { v: esc(prev.map(x => (x.w ? x.w + '×' : '') + x.r).join(' · ')) })}${prTxt}${hit ? '<br><span class="up">' + IC.trend + tr('upHint') + '</span>' : ''}</div>`;
+    const prLabel = formatBestSetTag(best, curMult);
+    const prTxt = `<span class="pr-tag" data-pr-tag="${esc(ex.id)}">${esc(prLabel)}</span>`;
+    const prevStr = prev.map(x => {
+      if (!x.w) return x.r;
+      return prevMult === 2 ? `${x.w} kg (2×) × ${x.r}` : `${x.w}×${x.r}`;
+    }).join(' · ');
+    last = `<div class="last">${tr('lastLine', { v: esc(prevStr) })}${prTxt}${hit ? '<br><span class="up">' + IC.trend + tr('upHint') + '</span>' : ''}</div>`;
   } else {
     last = `<div class="last">${tr('firstTimeHint')}</div>`;
   }
   return `<div class="card" data-ex="${esc(ex.id)}">
-    <div class="ex-head"><h3>${esc(ex.name)}</h3><span class="chip ${ex.type}">${ex.sets} × ${esc(ex.reps)}</span></div>
-    ${ex.note ? `<p class="note">${esc(ex.note)}</p>` : ''}${last}${rows}</div>`;
+    <div class="ex-head">
+      <h3>${esc(ex.name)}</h3>
+      <div class="ex-head-right">
+        <button type="button" class="mult-toggle${isDouble ? ' active' : ''}" data-mult-toggle="${esc(ex.id)}" aria-pressed="${isDouble ? 'true' : 'false'}" title="${esc(tr('multToggleTitle'))}">2×</button>
+        <span class="chip ${ex.type}">${ex.sets} × ${esc(ex.reps)}</span>
+      </div>
+    </div>
+    <div class="mult-hint${isDouble ? '' : ' hidden'}" data-mult-hint="${esc(ex.id)}">${esc(tr('multHint'))}</div>
+    ${ex.note ? `<p class="note">${esc(ex.note)}</p>` : ''}${last}
+    <div class="set-cols">
+      <span>#</span>
+      <span class="set-kg-head${isDouble ? ' active' : ''}" data-mult-kg-head="${esc(ex.id)}">${esc(tr(isDouble ? 'kgDoubleCol' : 'kgCol'))}</span>
+      <span></span>
+      <span>${esc(tr('repsCol'))}</span>
+    </div>
+    ${rows}</div>`;
 }
 
 function renderOnboarding() {
@@ -3624,7 +3743,7 @@ function renderWorkout() {
   if (active && ui.inSession) {
     const day = dayById(active.dayId) || prog.days[0];
     const totalSets = day.exercises.reduce((sum, ex) => sum + ex.sets, 0);
-    const st = sessionStats({ sets: active.sets });
+    const st = sessionStats(active);
     const pct = totalSets ? Math.min(100, Math.round((st.sets / totalSets) * 100)) : 0;
     const backBtn = `<button type="button" class="circle-btn" id="back-home" aria-label="${tr('backAria')}" title="${tr('backBtnTitle')}">${IC.back}</button>`;
     const restActive = !!(active.restStartedAt && Number(active.restStartedAt) > 0);
@@ -3668,7 +3787,7 @@ function renderWorkout() {
     const found = findDayInAllPrograms(active.dayId, active.programId);
     const aDayName = found ? found.day.name : active.dayId;
     const aTotal = found ? found.day.exercises.reduce((sum, ex) => sum + ex.sets, 0) : 0;
-    const aSt = sessionStats({ sets: active.sets });
+    const aSt = sessionStats(active);
     resumeBar = `<button type="button" class="resume-bar" id="resume-active">
       <div class="resume-left">
         <span class="live-dot"></span>
@@ -3872,7 +3991,12 @@ function renderHistory() {
         (s.notes ? `<div class="hist-note"><b>${tr('noteLabel')}</b> ${esc(s.notes)}</div>` : '') +
         order.map(id => {
           const arr = s.sets[id]; if (!arr || !arr.length) return '';
-          return `<div><b>${esc(s.exerciseNames?.[id] || exName(id))}</b>: ${esc(arr.map(x => (x.w ? x.w + '×' : '') + x.r).join(' · '))}</div>`;
+          const mult = getSessionExMult(s, id);
+          const formatted = arr.map(x => {
+            if (!x.w) return x.r;
+            return mult === 2 ? `${x.w} kg (2×) × ${x.r}` : `${x.w}×${x.r}`;
+          }).join(' · ');
+          return `<div><b>${esc(s.exerciseNames?.[id] || exName(id))}</b>: ${esc(formatted)}</div>`;
         }).join('') +
         `<button type="button" class="ghost edit-sess" data-key="${esc(key)}">${window.HistoryTools.editLabel(lang)}</button>
         <button type="button" class="ghost danger del-sess"  data-key="${esc(key)}">${IC.trash}${tr('delSessBtn')}</button></div>`;
@@ -4428,9 +4552,11 @@ function renderModalContent(root) {
         </label>`
       : '';
 
+    const stSummary = active ? sessionStats(active) : { sets: 0, vol: 0 };
     root.innerHTML = `<div class="sheet-bg" id="sheet-bg">
       <div class="sheet" role="dialog" aria-modal="true" aria-label="${tr('modalAria')}">
         <h3>${tr('modalTitle')}</h3>
+        <div class="finish-summary">${esc(tr('finishSummaryLine', { sets: stSummary.sets, vol: fmtNum(stSummary.vol) }))}</div>
         <p class="sub">${tr('modalSub')}</p>
         <div class="fat-grid">${opts}</div>
         <input class="inp" id="finish-note" placeholder="${tr('modalNotePh')}" value="${esc(m.notes)}">
@@ -4789,8 +4915,9 @@ view.addEventListener('input', e => {
     const i = +row.dataset.i;
     arr[i][t.classList.contains('w') ? 'w' : 'r'] = t.value.trim().replace(',', '.');
     const rValid = window.DataLayer.validSet(arr[i]) ? num(arr[i].r) : null;
+    const curMult = getSessionExMult(active, card.dataset.ex);
     row.classList.toggle('done', !!rValid);
-    row.classList.toggle('is-pr', isSetPR(num(arr[i].w) || 0, rValid || 0, bestSet(card.dataset.ex)));
+    row.classList.toggle('is-pr', isSetPR(num(arr[i].w) || 0, rValid || 0, bestSet(card.dataset.ex, curMult)));
     saveActiveDebounced();
     const setKey = card.dataset.ex + ':' + i;
     if (rValid > 0) {
@@ -4800,18 +4927,7 @@ view.addEventListener('input', e => {
     } else if (pendingRestSetKey === setKey) {
       clearPendingRestTrigger();
     }
-    const volCard = $('.vol-card[data-total-sets]');
-    let totalSets = volCard ? Number(volCard.dataset.totalSets) : NaN;
-    if (!Number.isFinite(totalSets)) {
-      const day = dayById(active.dayId) || currentProgram().days[0];
-      totalSets = day.exercises.reduce((sum, ex) => sum + ex.sets, 0);
-    }
-    const st = sessionStats({ sets: active.sets });
-    const pct = totalSets ? Math.min(100, Math.round((st.sets / totalSets) * 100)) : 0;
-    const setsEl = $('#s-sets'), volEl = $('#s-vol'), fillEl = $('#a-fill');
-    if (setsEl) setsEl.textContent = tr('setsProgress', { sets: st.sets, total: totalSets, ex: st.ex });
-    if (volEl) volEl.textContent = fmtNum(st.vol);
-    if (fillEl) fillEl.style.width = pct + '%';
+    updateActiveVolumeDOM();
     return;
   }
 
@@ -5055,6 +5171,62 @@ view.addEventListener('click', async e => {
     if (t.id === 'rest-timer-btn' && active) {
       if (active.restStartedAt) stopRestTimer();
       else startRestTimer();
+      return;
+    }
+    const multBtn = t.closest('[data-mult-toggle]');
+    if (multBtn && active && ui.inSession) {
+      const exId = multBtn.dataset.multToggle;
+      if (!active.weightMults || typeof active.weightMults !== 'object') active.weightMults = {};
+      const nextMult = getSessionExMult(active, exId) === 2 ? 1 : 2;
+      if (nextMult === 2) active.weightMults[exId] = 2;
+      else delete active.weightMults[exId];
+      saveActive();
+
+      const progObj = programs.find(p => p.id === (active.programId || activeProgramId)) || currentProgramObj();
+      const dayObj = progObj && progObj.program && progObj.program.days
+        ? (progObj.program.days.find(d => d.id === active.dayId) || progObj.program.days[0])
+        : dayById(active.dayId);
+      const exObj = dayObj && Array.isArray(dayObj.exercises) ? dayObj.exercises.find(e => e.id === exId) : null;
+      const resolvedName = (exObj && exObj.name) || exName(exId);
+      const multKey = normExMultKey(resolvedName);
+      if (multKey) {
+        if (nextMult === 2) exWeightMults[multKey] = 2;
+        else exWeightMults[multKey] = 1;
+        store.set('at2_ex_mults', exWeightMults);
+      }
+      if (exObj && progObj) {
+        if (nextMult === 2) exObj.doubleWeight = true;
+        else delete exObj.doubleWeight;
+        saveProgramsLocal();
+        if (!pendingProgUpserts.includes(progObj.id)) pendingProgUpserts.push(progObj.id);
+        saveQueue();
+        syncWithDb({ pushOnly: true });
+      }
+
+      const isDouble = nextMult === 2;
+      multBtn.classList.toggle('active', isDouble);
+      multBtn.setAttribute('aria-pressed', isDouble ? 'true' : 'false');
+      const card = multBtn.closest('.card');
+      if (card) {
+        const hintEl = card.querySelector('[data-mult-hint]');
+        if (hintEl) hintEl.classList.toggle('hidden', !isDouble);
+        const kgHead = card.querySelector('[data-mult-kg-head]');
+        if (kgHead) {
+          kgHead.textContent = tr(isDouble ? 'kgDoubleCol' : 'kgCol');
+          kgHead.classList.toggle('active', isDouble);
+        }
+        const nextBest = bestSet(exId, nextMult);
+        const prTagEl = card.querySelector('[data-pr-tag]');
+        if (prTagEl) prTagEl.textContent = formatBestSetTag(nextBest, nextMult);
+        const arr = active.sets[exId] || [];
+        card.querySelectorAll('.set[data-i]').forEach(rowEl => {
+          const idx = +rowEl.dataset.i;
+          const entry = arr[idx];
+          const rValid = entry && window.DataLayer.validSet(entry) ? num(entry.r) : null;
+          rowEl.classList.toggle('is-pr', !!(rValid && isSetPR(num(entry.w) || 0, rValid, nextBest)));
+        });
+      }
+      updateActiveVolumeDOM();
       return;
     }
     if (t.id === 'resume-active' && active) { ui.inSession = true; render(); window.scrollTo(0, 0); keepAwake(); return; }
@@ -5608,7 +5780,8 @@ view.addEventListener('click', async e => {
               sets: setsNum,
               reps: (ex.reps || '').trim() || '8-12',
               type: ex.type === 'compound' ? 'compound' : 'iso',
-              note: (ex.note || '').trim()
+              note: (ex.note || '').trim(),
+              ...(ex.doubleWeight === true ? { doubleWeight: true } : {})
             });
           }
           cleanDays.push({ id: dId, name: dName, focus: (d.focus || '').trim(), exercises: cleanEx });

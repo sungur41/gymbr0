@@ -89,10 +89,11 @@ window.GroupChatUI = (function () {
     const setsN = ex.sets != null ? ex.sets : '';
     const repsN = ex.reps != null ? ex.reps : '';
     const weightN = ex.weight != null ? ex.weight : ex.w;
+    const multTag = Number(ex.weightMult) === 2 ? ' (2×)' : '';
     let out = '';
     if (setsN && repsN) out = setsN + '×' + repsN;
     else if (setsN) out = String(setsN);
-    if (weightN) out += (out ? ' · ' : '') + fmtNum(weightN) + 'kg';
+    if (weightN) out += (out ? ' · ' : '') + fmtNum(weightN) + 'kg' + multTag;
     return out;
   }
 
