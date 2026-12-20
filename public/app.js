@@ -479,6 +479,7 @@ function resetLocalUserData() {
   pendingProgActivate = null;
   pendingProfile = false;
   ui.inSession = false;
+  ui.activeNoteOpen = false;
   ui.open = null;
   ui.calSelected = null;
   ui.editingProgram = null;
@@ -825,6 +826,8 @@ const I18N = {
     modalTitle: 'Antrenman nasıldı?',
     modalSub: 'Yorgunluk seviyen AI koçun hacim ve kilo önerilerini doğrudan etkiler.',
     modalNotePh: 'Kısa not: uyku, ağrı, pump... (isteğe bağlı)',
+    activeNoteLabel: 'Antrenman notu',
+    activeNoteAutoSaved: 'Otomatik kaydedilir · Bitişte düzenleyebilirsin',
     backBtn: 'Geri dön',
     authRecNotice: 'Hesabın için yeni bir şifre belirle.',
     authConnErr: 'Bağlantı doğrulanamadı.',
@@ -1197,6 +1200,8 @@ const I18N = {
     modalTitle: 'How was your session?',
     modalSub: 'Your fatigue rating directly guides AI Coach volume and load suggestions.',
     modalNotePh: 'Quick note: sleep, soreness, pump... (optional)',
+    activeNoteLabel: 'Workout note',
+    activeNoteAutoSaved: 'Auto-saved · Editable when finishing',
     backBtn: 'Go back',
     authRecNotice: 'Set a new password for your account.',
     authConnErr: 'Could not verify connection.',
@@ -2486,6 +2491,7 @@ const ui = {
   dayId: active ? active.dayId : nextDayId(),
   dayExercisesOpen: false,
   inSession: !!active,
+  activeNoteOpen: false,
   open: null,
   calYear: nowInit.getFullYear(),
   calMonth: nowInit.getMonth(),
@@ -3360,8 +3366,9 @@ function startWorkout() {
     if (mult === 2) weightMults[ex.id] = 2;
   });
   clearPendingRestTrigger();
-  active = { dayId: targetDay.id, programId: progObj.id, date: todayISO(), startedAt: Date.now(), restStartedAt: null, sets, weightMults };
+  active = { dayId: targetDay.id, programId: progObj.id, date: todayISO(), startedAt: Date.now(), restStartedAt: null, note: '', sets, weightMults };
   ui.inSession = true;
+  ui.activeNoteOpen = false;
   saveActive(); render(); window.scrollTo(0, 0); keepAwake();
 }
 
@@ -3375,7 +3382,7 @@ function openFinishModal() {
     if ((active.sets[ex.id] || []).some(x => num(x.r))) anyReps = true;
   });
   if (!anyReps) return alert(tr('noRepsAlert'));
-  ui.finishModal = { fatigue:null, notes:'', shareToGroup:false, shareNote:false, id:String(Date.now()) };
+  ui.finishModal = { fatigue:null, notes:String((active && active.note) || '').slice(0, 300), shareToGroup:false, shareNote:false, id:String(Date.now()) };
   renderModal();
 }
 
@@ -3479,7 +3486,7 @@ function finishWorkoutLocked() {
   pendingSaves = nextQueue;
   invalidateSessionCaches();
   clearPendingRestTrigger();
-  active = null; ui.inSession = false; ui.finishModal = null; saveActive();
+  active = null; ui.inSession = false; ui.activeNoteOpen = false; ui.finishModal = null; saveActive();
   releaseWakeLock();
   userPickedDay = false;
   ui.historyFilter = {}; ui.historyLimit = 30;
@@ -3749,6 +3756,26 @@ function renderWorkout() {
     const restActive = !!(active.restStartedAt && Number(active.restStartedAt) > 0);
     const restVal = restActive ? formatElapsed(active.restStartedAt) : '00:00';
     const restTitle = restActive ? tr('restResetTitle') : tr('restStartTitle');
+    const activeNote = String(active.note || '');
+    const hasActiveNote = activeNote.trim().length > 0;
+    const notePreview = hasActiveNote ? activeNote.trim().replace(/\s+/g, ' ') : '';
+    const noteBoxHtml = `<div class="sess-note-box${hasActiveNote ? ' has-note' : ''}${ui.activeNoteOpen ? ' open' : ''}">
+      <button type="button" class="sess-note-toggle" id="active-note-toggle" aria-expanded="${ui.activeNoteOpen ? 'true' : 'false'}">
+        <span class="sess-note-left">
+          <span class="sess-note-dot" aria-hidden="true"></span>
+          <span class="sess-note-label">${tr('activeNoteLabel')}</span>
+          ${!ui.activeNoteOpen && notePreview ? `<span class="sess-note-preview" id="active-note-preview">${esc(notePreview)}</span>` : ''}
+        </span>
+        <span class="sess-note-chev" aria-hidden="true">${IC.chevD}</span>
+      </button>
+      ${ui.activeNoteOpen ? `<div class="sess-note-body">
+        <textarea class="inp sess-note-ta" id="active-note-input" rows="2" maxlength="300" placeholder="${esc(tr('modalNotePh'))}">${esc(activeNote)}</textarea>
+        <div class="sess-note-meta">
+          <span class="sess-note-hint">${tr('activeNoteAutoSaved')}</span>
+          <span class="sess-note-count" id="active-note-count">${activeNote.length}/300</span>
+        </div>
+      </div>` : ''}
+    </div>`;
     return `<div class="sess-sticky-head">` +
       topbar(esc(day.name), `${esc(day.focus || progObj.name)} · <span class="sess-timer" id="sess-timer">${formatElapsed(active.startedAt)}</span>`, { leftBtn: backBtn }) +
       `<div class="sess-vol-row">
@@ -3767,7 +3794,7 @@ function renderWorkout() {
       </div>` +
     `</div>
       <div class="desk-sess-grid">
-        <div class="desk-sess-exercises">${day.exercises.map(exerciseCard).join('')}</div>
+        <div class="desk-sess-exercises">${noteBoxHtml}${day.exercises.map(exerciseCard).join('')}</div>
         <div class="desk-sess-actions">
           <button type="button" class="btn big" id="finish">${IC.check}${tr('finishBtn')}</button>
           <button type="button" class="btn danger" id="cancel">${IC.close}${tr('cancelBtn')}</button>
@@ -4559,7 +4586,7 @@ function renderModalContent(root) {
         <div class="finish-summary">${esc(tr('finishSummaryLine', { sets: stSummary.sets, vol: fmtNum(stSummary.vol) }))}</div>
         <p class="sub">${tr('modalSub')}</p>
         <div class="fat-grid">${opts}</div>
-        <input class="inp" id="finish-note" placeholder="${tr('modalNotePh')}" value="${esc(m.notes)}">
+        <textarea class="inp finish-note-ta" id="finish-note" rows="2" maxlength="300" placeholder="${esc(tr('modalNotePh'))}">${esc(m.notes)}</textarea>
         ${shareToggle}
         ${groupState.group ? `<label class="share-toggle" id="note-choice" ${m.shareToGroup ? '' : 'hidden'} style="display:${m.shareToGroup ? 'flex' : 'none'}">
           <input type="checkbox" id="finish-share-note"${m.shareNote ? ' checked' : ''}> ${tr('shareNote')}</label>` : ''}
@@ -4909,6 +4936,15 @@ view.addEventListener('input', e => {
   const t = e.target;
 
   if (ui.tab === 'workout' && active && ui.inSession) {
+    if (t.id === 'active-note-input') {
+      active.note = t.value.slice(0, 300);
+      saveActiveDebounced();
+      const box = t.closest('.sess-note-box');
+      if (box) box.classList.toggle('has-note', active.note.trim().length > 0);
+      const cnt = $('#active-note-count');
+      if (cnt) cnt.textContent = `${active.note.length}/300`;
+      return;
+    }
     if (!t.classList.contains('w') && !t.classList.contains('r')) return;
     const row = t.closest('.set'), card = t.closest('.card');
     const arr = active.sets[card.dataset.ex]; if (!arr) return;
@@ -5093,7 +5129,7 @@ view.addEventListener('click', async e => {
     render(); window.scrollTo(0, 0);
     return;
   }
-  if (t.id === 'rank-guide-open') {
+  if (t.id === 'rank-guide-open' || t.id === 'lb-my-rank-btn') {
     ui.rankGuideModal = true;
     renderModal();
     return;
@@ -5275,13 +5311,25 @@ view.addEventListener('click', async e => {
       render();
       return;
     }
+    if (t.id === 'active-note-toggle') {
+      flushActiveSave();
+      ui.activeNoteOpen = !ui.activeNoteOpen;
+      render();
+      if (ui.activeNoteOpen) {
+        requestAnimationFrame(() => {
+          const ta = $('#active-note-input');
+          if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+        });
+      }
+      return;
+    }
     if (t.id === 'start') return startWorkout();
     if (t.id === 'finish') return openFinishModal();
     if (t.id === 'cancel') {
       if (confirm(tr('cancelConfirm'))) {
         clearPendingRestTrigger();
         flushActiveSave();
-        active = null; ui.inSession = false; saveActive(); releaseWakeLock(); render(); window.scrollTo(0, 0);
+        active = null; ui.inSession = false; ui.activeNoteOpen = false; saveActive(); releaseWakeLock(); render(); window.scrollTo(0, 0);
       }
       return;
     }
@@ -6037,7 +6085,12 @@ function copySharedProgramByItemId(rawItemId) {
 const modalRoot = $('#modal-root');
 modalRoot.addEventListener('input', e => {
   if (e.target.id === 'finish-note' && ui.finishModal) {
-    ui.finishModal.notes = e.target.value;
+    const val = e.target.value.slice(0, 300);
+    ui.finishModal.notes = val;
+    if (active) {
+      active.note = val;
+      saveActiveDebounced();
+    }
     return;
   }
   if (e.target.id === 'walk-dist' && ui.walkModal) {
@@ -6278,7 +6331,7 @@ modalRoot.addEventListener('click', async e => {
   if (!ui.finishModal) return;
   if (e.target.id === 'sheet-bg') { ui.finishModal = null; renderModal(); return; }
   const t = e.target.closest('button') || e.target;
-  if (t.id === 'finish-cancel') { ui.finishModal = null; renderModal(); return; }
+  if (t.id === 'finish-cancel') { flushActiveSave(); ui.finishModal = null; renderModal(); if (ui.tab === 'workout' && ui.inSession) render(); return; }
   if (t.id === 'finish-confirm') { commitFinishWorkout(); return; }
   const fatBtn = t.closest('[data-fat]');
   if (fatBtn) {

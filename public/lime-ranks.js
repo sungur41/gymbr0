@@ -530,6 +530,38 @@ window.LimeRanks = (function () {
     );
   }
 
+  function renderTierLadderHtml(opts) {
+    const o = opts && typeof opts === 'object' ? opts : {};
+    const esc = typeof o.esc === 'function' ? o.esc : defaultEsc;
+    const fmtNum = typeof o.fmtNum === 'function' ? o.fmtNum : defaultFmtNum;
+    const lang = o.lang === 'en' ? 'en' : 'tr';
+    const currentTier = o.currentTier ? getTierMeta(o.currentTier).tier : 0;
+    const youWord = lang === 'en' ? 'You' : 'Sen';
+
+    const tiersHtml = TIERS.map(function (t) {
+      const rangeStr = t.max !== null
+        ? fmtNum(t.min) + ' – ' + fmtNum(t.max)
+        : fmtNum(t.min) + '+';
+      const isCur = t.tier === currentTier;
+      return (
+        '<div class="rguide-row rank-tier-' + t.tier + (isCur ? ' is-current' : '') + '">' +
+          renderSvg(t.tier, { size: 42 }) +
+          '<div class="rguide-row-meta">' +
+            '<div class="rguide-row-top">' +
+              '<span class="rguide-name-wrap"><b>' + esc(tierDisplayName(t, lang)) + '</b>' +
+              (isCur ? '<span class="rguide-cur-pill">' + esc(youWord) + '</span>' : '') +
+              '</span>' +
+              '<span class="rguide-range">' + esc(rangeStr) + ' ' + esc(lang === 'en' ? 'pts' : 'puan') + '</span>' +
+            '</div>' +
+            '<small>' + esc(tierDisplayDesc(t, lang)) + '</small>' +
+          '</div>' +
+        '</div>'
+      );
+    }).join('');
+
+    return '<div class="rguide-list">' + tiersHtml + '</div>';
+  }
+
   function renderRankGuideModalHtml(opts) {
     const o = opts && typeof opts === 'object' ? opts : {};
     const esc = typeof o.esc === 'function' ? o.esc : defaultEsc;
@@ -544,25 +576,7 @@ window.LimeRanks = (function () {
       ? 'Earn points with every qualifying gym workout, PR, and weekly streak.'
       : 'Her nitelikli salon antrenmanı, PR ve haftalık seri ile Lime seviyeni yükselt.';
     const closeLabel = lang === 'en' ? 'Close' : 'Kapat';
-
-    const tiersHtml = TIERS.map(function (t) {
-      const rangeStr = t.max !== null
-        ? fmtNum(t.min) + ' – ' + fmtNum(t.max)
-        : fmtNum(t.min) + '+';
-      const isCur = t.tier === currentTier;
-      return (
-        '<div class="rguide-row rank-tier-' + t.tier + (isCur ? ' is-current' : '') + '">' +
-          renderSvg(t.tier, { size: 42 }) +
-          '<div class="rguide-row-meta">' +
-            '<div class="rguide-row-top">' +
-              '<b>' + esc(tierDisplayName(t, lang)) + '</b>' +
-              '<span class="rguide-range">' + esc(rangeStr) + ' ' + esc(lang === 'en' ? 'pts' : 'puan') + '</span>' +
-            '</div>' +
-            '<small>' + esc(tierDisplayDesc(t, lang)) + '</small>' +
-          '</div>' +
-        '</div>'
-      );
-    }).join('');
+    const ladderHtml = renderTierLadderHtml({ lang: lang, fmtNum: fmtNum, esc: esc, currentTier: currentTier });
 
     const formulaHtml = lang === 'en'
       ? '<div class="rguide-formula">' +
@@ -600,7 +614,7 @@ window.LimeRanks = (function () {
               closeIcon +
             '</button>' +
           '</div>' +
-          '<div class="rguide-list">' + tiersHtml + '</div>' +
+          ladderHtml +
           formulaHtml +
         '</div>' +
       '</div>'
@@ -675,9 +689,11 @@ window.LimeRanks = (function () {
   return {
     getTierByPoints: getTierByPoints,
     getTierMeta: getTierMeta,
+    getProgress: getProgress,
     calculateLocalRank: calculateLocalRank,
     renderSvg: renderSvg,
     renderProfileRankCardHtml: renderProfileRankCardHtml,
+    renderTierLadderHtml: renderTierLadderHtml,
     renderRankGuideModalHtml: renderRankGuideModalHtml,
     renderUserRankDetailModalHtml: renderUserRankDetailModalHtml,
   };

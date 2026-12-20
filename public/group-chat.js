@@ -634,6 +634,7 @@ window.GroupChatUI = (function () {
     const rs = (ctx && ctx.rankState) || {};
     const allRows = Array.isArray(rs.leaderboard) ? rs.leaderboard : [];
     const rows = allRows.slice(0, rs.limit || 30);
+    const LR = window.LimeRanks || null;
     const symbols = new Map();
     const badge = tier => {
       if (!LR) return '';
@@ -644,25 +645,28 @@ window.GroupChatUI = (function () {
       }
       return '<svg class="lime-svg lb-lime-svg lime-tier-' + tier + '" width="28" height="28" aria-hidden="true"><use href="#' + id + '"/></svg>';
     };
-    const LR = window.LimeRanks || null;
 
     const myRank = (ctx && ctx.myRank) || rs.myRank || null;
     const myPos = (ctx && ctx.myGlobalPos != null) ? Number(ctx.myGlobalPos) : findGlobalPos(ctx, currentUserId);
     const myPts = myRank ? Number(myRank.rank_points || 0) : 0;
-    const myTier = myRank ? (Number(myRank.rank_tier) || (LR ? LR.getTierByPoints(myPts).tier : 1)) : 1;
+    const myProg = LR && typeof LR.getProgress === 'function' ? LR.getProgress(myPts) : null;
+    const myTier = myRank ? (Number(myRank.rank_tier) || (myProg ? myProg.tier : 1)) : 1;
+    const myTierMeta = LR ? LR.getTierMeta(myTier) : null;
+    const myTierName = myTierMeta ? (ctx.lang === 'en' ? myTierMeta.nameEn : myTierMeta.nameTr) : '';
     const mySvg = LR ? LR.renderSvg(myTier, { size: 24, className: 'lb-my-svg' }) : '';
 
     const refreshIcon = IC.refresh || '<svg class="ic sm" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></svg>';
     const ptsUnit = t(ctx, 'ptsShort', 'Puan', 'pts');
 
-    const myStripText = auth.authenticated
-      ? t(ctx, 'lbMyStrip', 'Sen: #{pos} · {pts} Puan', 'You: #{pos} · {pts} pts', {
-          pos: myPos != null ? fmtNum(myPos) : '—',
-          pts: fmtNum(myPts)
-        })
-      : t(ctx, 'lbMyStripLocal', 'Yerel: {pts} Puan', 'Local: {pts} pts', {
-          pts: fmtNum(myPts)
-        });
+    const myLabel = auth.authenticated
+      ? (myTierName || t(ctx, 'lbMyYou', 'Sen', 'You')) + ' · #' + (myPos != null ? fmtNum(myPos) : '—')
+      : (myTierName || t(ctx, 'lbMyLocal', 'Yerel', 'Local')) + ' · ' + t(ctx, 'lbLocalTag', 'Yerel', 'Local');
+
+    const myNextText = myProg && myProg.nextMeta
+      ? (ctx.lang === 'en'
+          ? fmtNum(myProg.remaining) + ' pts to ' + myProg.nextMeta.nameEn
+          : myProg.nextMeta.nameTr + ' için ' + fmtNum(myProg.remaining) + ' puan')
+      : (ctx.lang === 'en' ? 'Max tier!' : 'Maksimum seviye!');
 
     const totalCount = Math.max(Number(rs.totalCount) || 0, allRows.length);
     const totalBadgeHtml =
@@ -689,17 +693,47 @@ window.GroupChatUI = (function () {
             '</button>' +
           '</div>' +
         '</div>' +
-        '<div class="lb-my-strip">' +
-          '<div class="lb-my-left">' +
+        '<button type="button" class="lb-my-strip" id="lb-my-rank-btn">' +
+          '<span class="lb-my-top">' +
             mySvg +
-            '<span class="lb-my-txt">' + esc(myStripText) + '</span>' +
-          '</div>' +
-        '</div>' +
+            '<span class="lb-my-main">' + esc(myLabel) + '</span>' +
+            '<span class="lb-my-pts">' + esc(fmtNum(myPts)) + ' ' + esc(ptsUnit) + '</span>' +
+          '</span>' +
+          (myProg
+            ? '<span class="lb-my-prog-row">' +
+                '<span class="lb-my-bar"><span class="lb-my-bar-fill" style="width:' + myProg.pct + '%"></span></span>' +
+                '<span class="lb-my-next">' + esc(myNextText) + '</span>' +
+              '</span>'
+            : '') +
+        '</button>' +
       '</div>';
 
     let bodyHtml = '';
     if (!auth.authenticated && rows.length === 0) {
-      bodyHtml = '<div class="lb-state">' + esc(t(ctx, 'lbGuestDesc', 'Global sıralamayı görmek için giriş yap.', 'Sign in to view the global leaderboard.')) + '</div>';
+      if (LR && typeof LR.renderProfileRankCardHtml === 'function' && typeof LR.renderTierLadderHtml === 'function') {
+        bodyHtml =
+          '<div class="lb-solo-wrap">' +
+            LR.renderProfileRankCardHtml(myRank, {
+              lang: ctx.lang,
+              fmtNum: fmtNum,
+              esc: esc,
+              compact: true,
+              isLocal: true
+            }) +
+            '<div class="lb-solo-head">' +
+              '<b>' + esc(t(ctx, 'lbSoloTiersTitle', 'Seviye Basamakları', 'Rank Tiers')) + '</b>' +
+              '<span class="lb-solo-note">' + esc(t(ctx, 'lbSoloSignInHint', 'Global sıralamaya katılmak için giriş yap.', 'Sign in to join the global leaderboard.')) + '</span>' +
+            '</div>' +
+            LR.renderTierLadderHtml({
+              lang: ctx.lang,
+              fmtNum: fmtNum,
+              esc: esc,
+              currentTier: myTier
+            }) +
+          '</div>';
+      } else {
+        bodyHtml = '<div class="lb-state">' + esc(t(ctx, 'lbGuestDesc', 'Global sıralamayı görmek için giriş yap.', 'Sign in to view the global leaderboard.')) + '</div>';
+      }
     } else if (rs.loading && rows.length === 0) {
       bodyHtml = '<div class="lb-state">' + esc(t(ctx, 'lbLoading', 'Sıralama yükleniyor...', 'Loading leaderboard...')) + '</div>';
     } else if (rs.error && rows.length === 0) {
@@ -813,8 +847,24 @@ window.GroupChatUI = (function () {
 
     // Case C: Not in a group yet
     if (!g.group) {
+      const LR = window.LimeRanks || null;
+      const rs = (ctx && ctx.rankState) || {};
+      const myRank = (ctx && ctx.myRank) || rs.myRank || null;
+      const myPos = (ctx && ctx.myGlobalPos != null)
+        ? Number(ctx.myGlobalPos)
+        : findGlobalPos(ctx, auth.user && auth.user.id ? String(auth.user.id) : null);
+      const soloRankHtml = (LR && typeof LR.renderProfileRankCardHtml === 'function')
+        ? LR.renderProfileRankCardHtml(myRank, {
+            lang: ctx.lang,
+            fmtNum: ctx.fmtNum || function (n) { return String(n); },
+            esc: esc,
+            globalPos: myPos,
+            isLocal: !(auth.authenticated && rs.myRank)
+          })
+        : '';
       return (
         topbar(groupTopTitle, '', { leftBtn: onlineBackBtn }) +
+        soloRankHtml +
         '<section class="bcard">' +
           '<p class="bcard-title">' + t(ctx, 'groupCreateTitle', 'Grup Oluştur', 'Create a Group') + '</p>' +
           '<p class="bcard-sub">' + t(ctx, 'groupCreateSub', 'Arkadaşlarınla aynı antrenman sohbetinde buluş.', 'Train together in one shared group stream.') + '</p>' +
