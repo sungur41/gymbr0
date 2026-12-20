@@ -125,7 +125,9 @@ window.GroupChatUI = (function () {
     const fMeta = payload.fatigue && ctx.getFatigueMeta ? ctx.getFatigueMeta(payload.fatigue) : null;
     const fatBadge = fMeta ? '<span class="fat-pill ' + esc(fMeta.cls) + '">' + esc(fMeta.label) + '</span>' : '';
 
-    const dayName = payload.dayName || payload.dayTitle || payload.day || '';
+    const isFree = Boolean(payload.isFreeWorkout || payload.dayId === 'free' || payload.day_id === 'free');
+    const freeTitleFallback = t(ctx, 'freeWorkoutTitle', 'Serbest Antrenman', 'Free Workout');
+    const dayName = payload.dayName || payload.dayTitle || (isFree ? freeTitleFallback : (payload.day || ''));
     const setsCount = Number(payload.sets || 0);
     const volStr = fmtNum(Number(payload.vol != null ? payload.vol : (payload.volume || 0)));
     const statsParts = [setsCount + ' ' + tr('setsWord')];
@@ -193,7 +195,7 @@ window.GroupChatUI = (function () {
         '</div>' +
         '<div class="wcard-metrics">' +
           '<div class="wcard-metrics-top">' +
-            '<span class="wcard-day">' + esc(dayName || tr('tabWorkout')) + '</span>' +
+            '<span class="wcard-day">' + esc(dayName || (isFree ? freeTitleFallback : tr('tabWorkout'))) + '</span>' +
             '<span class="wcard-stats">' + esc(statsParts.join(' · ')) + '</span>' +
           '</div>' +
           '<div class="wcard-vol-row">' +
@@ -786,7 +788,7 @@ window.GroupChatUI = (function () {
       '<section class="bcard lb-card">' +
         '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>' + [...symbols.values()].join('') + '</defs></svg>' +
         fixedTopHtml +
-        '<div class="lb-scroll">' +
+        '<div class="lb-scroll" tabindex="0">' +
           bodyHtml +
           (totalCount > rows.length && auth.authenticated
             ? '<button type="button" class="btn sec" id="lb-more"' + (rs.loading?' disabled':'') + '>' + esc(ctx.tr('moreRows')) + '</button>' : '') +
@@ -1378,7 +1380,8 @@ window.GroupChatUI = (function () {
           const sid = String(s.id);
           const isOpen = mprof.openSessionId != null && String(mprof.openSessionId) === sid;
           const dateLabel = fmtDate(s.workout_date);
-          const dayLabel = s.day_name || t(ctx, 'tabWorkout', 'Antrenman', 'Workout');
+          const isFree = Boolean(s.isFreeWorkout || s.day_id === 'free' || s.dayId === 'free');
+          const dayLabel = s.day_name || (isFree ? t(ctx, 'freeWorkoutTitle', 'Serbest Antrenman', 'Free Workout') : t(ctx, 'tabWorkout', 'Antrenman', 'Workout'));
           const fMeta = s.fatigue && ctx.getFatigueMeta ? ctx.getFatigueMeta(s.fatigue) : null;
           const fatBadge = fMeta ? '<span class="fat-pill ' + esc(fMeta.cls) + '">' + esc(fMeta.label) + '</span>' : '';
 

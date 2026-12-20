@@ -1,8 +1,10 @@
 'use strict';
 
 /* ================= ŞABLONLAR & VARSAYILAN PROGRAM ================= */
-function E(id, name, sets, reps, type, note) {
-  return { id, name, sets, reps, type, note: note || '' };
+function E(id, name, sets, reps, type, note, doubleWeight) {
+  const obj = { id, name, sets, reps, type, note: note || '' };
+  if (doubleWeight === true) obj.doubleWeight = true;
+  return obj;
 }
 const FORM = 'Form bozulmadan 1 tekrar önce bırak (tükeniş yok).';
 const FAIL = 'Son sette tükeniş.';
@@ -488,6 +490,7 @@ function resetLocalUserData() {
   ui.onlineSubView = 'leaderboard';
   ui.rankGuideModal = false;
   ui.userRankModal = null;
+  ui.exercisePicker = null;
   ui.expandedWcards = new Set();
   ui.aiGen = { prompt: '', loading: false, error: '', preview: null, previewName: '' };
   ui.profileMsg = '';
@@ -543,7 +546,19 @@ const fmtShortTime = iso => {
   if (isNaN(d.getTime())) return '';
   return `${pad(d.getDate())}.${pad(d.getMonth() + 1)} · ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
-const dayById = id => (currentProgram().days || []).find(d => d.id === id) || null;
+const FREE_DAY_ID = 'free';
+const isFreeSession = s => !!(s && (s.isFreeWorkout || s.dayId === FREE_DAY_ID));
+const dayById = id => (id === FREE_DAY_ID) ? null : ((currentProgram().days || []).find(d => d.id === id) || null);
+function getActiveExercises(act) {
+  if (!act) return [];
+  if (isFreeSession(act)) return Array.isArray(act.exercises) ? act.exercises : [];
+  const progObj = programs.find(p => p.id === (act.programId || activeProgramId)) || currentProgramObj();
+  const progDays = progObj && progObj.program && Array.isArray(progObj.program.days) ? progObj.program.days : [];
+  const day = progDays.find(d => d.id === act.dayId) || dayById(act.dayId) || progDays[0] || null;
+  const base = day && Array.isArray(day.exercises) ? day.exercises : [];
+  const extras = Array.isArray(act.extraExercises) ? act.extraExercises : [];
+  return base.concat(extras);
+}
 const MONTHS_FULL = {
   tr: ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'],
   en: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
@@ -970,7 +985,27 @@ const I18N = {
     kgCol: 'KG',
     kgDoubleCol: 'KG (×2)',
     repsCol: 'TEKRAR',
-    finishSummaryLine: '{sets} set · {vol} kg toplam hacim'
+    finishSummaryLine: '{sets} set · {vol} kg toplam hacim',
+    freeWorkoutTitle: 'Serbest Antrenman',
+    freeWorkoutSub: 'Sırayı bozmaz · İstediğin hareketleri seç',
+    freeWorkoutPill: 'Serbest',
+    freeEmptyTitle: 'Hareket seçerek başla',
+    freeEmptySub: 'Listeden hareket ekle veya kendi hareket adını yaz.',
+    freeDeskHint: 'Hazır programa bağlı kalmadan istediğin hareketleri seçip kaydet. Normal gün sırasını değiştirmez.',
+    exPickerTitle: 'Hareket Seç',
+    exPickerSubFree: 'Serbest antrenmana eklenecek hareketi seç',
+    exPickerSubSession: 'Yalnızca bu antrenmana eklenir (programın değişmez)',
+    exPickerSubEditor: 'Program gününe eklenecek hareketi seç',
+    exPickerSearchPh: 'Hareket ara (ör: bench, squat, curl)...',
+    exPickerCount: '{n} hareket',
+    exPickerEmpty: 'Sonuç bulunamadı. Aşağıdan özel hareket olarak ekleyebilirsin.',
+    exPickerCustomPh: 'Listede yoksa kendi hareket adını yaz...',
+    exPickerCustomAdd: 'Ekle',
+    exAddedToast: '{name} eklendi.',
+    exAlreadyAdded: 'Bu hareket zaten antrenmanda ekli.',
+    exRemoveConfirm: '{name} hareketini bu antrenmandan kaldırmak istiyor musun?',
+    exRemoveAria: 'Hareketi kaldır',
+    exLimitReached: 'Bir günde en fazla 20 hareket olabilir.'
   },
   en: {
     tabWorkout: 'Workouts',
@@ -1344,7 +1379,27 @@ const I18N = {
     kgCol: 'KG',
     kgDoubleCol: 'KG (×2)',
     repsCol: 'REPS',
-    finishSummaryLine: '{sets} sets · {vol} kg total volume'
+    finishSummaryLine: '{sets} sets · {vol} kg total volume',
+    freeWorkoutTitle: 'Free Workout',
+    freeWorkoutSub: 'Keeps rotation · Pick any exercises',
+    freeWorkoutPill: 'Free',
+    freeEmptyTitle: 'Start by adding exercises',
+    freeEmptySub: 'Pick from the catalog or add your own custom exercise.',
+    freeDeskHint: 'Pick and log any exercises without affecting your active program rotation.',
+    exPickerTitle: 'Pick Exercise',
+    exPickerSubFree: 'Choose an exercise for your free workout',
+    exPickerSubSession: 'Added for this session only (program unchanged)',
+    exPickerSubEditor: 'Choose an exercise to add to this day',
+    exPickerSearchPh: 'Search exercises (e.g. bench, squat, curl)...',
+    exPickerCount: '{n} exercises',
+    exPickerEmpty: 'No match found. Add it below as a custom exercise.',
+    exPickerCustomPh: 'Not listed? Type a custom exercise name...',
+    exPickerCustomAdd: 'Add',
+    exAddedToast: '{name} added.',
+    exAlreadyAdded: 'This exercise is already in your session.',
+    exRemoveConfirm: 'Remove {name} from this workout?',
+    exRemoveAria: 'Remove exercise',
+    exLimitReached: 'Maximum 20 exercises per day.'
   }
 };
 
@@ -2360,8 +2415,7 @@ function topbar(title, sub, opts) {
 function nextDayId() {
   const days = currentProgram().days;
   if (!days.length) return 'd1';
-  if (!sessions.length) return days[0].id;
-  const last = getSortedSessions()[0];
+  const last = getSortedSessions().find(s => !isFreeSession(s));
   if (!last) return days[0].id;
   const idx = days.findIndex(d => d.id === last.dayId);
   if (idx < 0) return days[0].id;
@@ -2440,6 +2494,7 @@ function bestSet(exId, targetMult) {
   return best;
 }
 function findDayInAllPrograms(dayId, programId) {
+  if (dayId === FREE_DAY_ID) return null;
   if (programId) {
     const pObj = programs.find(p => p.id === programId);
     const d = pObj && pObj.program && pObj.program.days.find(x => x.id === dayId);
@@ -2467,6 +2522,10 @@ function exName(id) {
       if (x) return x.name;
     }
   }
+  const catEx = window.ExerciseCatalog && typeof window.ExerciseCatalog.findById === 'function'
+    ? window.ExerciseCatalog.findById(id)
+    : null;
+  if (catEx && catEx.name) return catEx.name;
   return id;
 }
 function sessionStats(s) {
@@ -2506,6 +2565,7 @@ const ui = {
   onlineSubView: 'leaderboard',
   rankGuideModal: false,
   userRankModal: null, // { row, globalPos, isMe }
+  exercisePicker: null, // { mode: 'free'|'session'|'editor', dayIdx?, query, group, customName }
   soreness: { sessionId: null, selected: new Set(), saving: false },
   expandedWcards: new Set(),
   editingProgram: null, // { id, isNew, name, description, days, error }
@@ -2871,8 +2931,11 @@ function calendarCardHTML() {
     let titleTxt = fmtDate(iso);
     let subTxt = tr('noRecord');
     if (daySess) {
-      const found = findDayInAllPrograms(daySess.dayId, daySess.programId);
-      const dayTitle = found ? found.day.name : daySess.dayId;
+      const freeSess = isFreeSession(daySess);
+      const found = freeSess ? null : findDayInAllPrograms(daySess.dayId, daySess.programId);
+      const dayTitle = freeSess
+        ? (daySess.dayName || tr('freeWorkoutTitle'))
+        : (found ? found.day.name : (daySess.dayName || daySess.dayId));
       const st = sessionStats(daySess);
       const fm = daySess.fatigue ? getFatigueMeta(daySess.fatigue) : null;
       const fat = fm ? ' · ' + fm.label : '';
@@ -2919,6 +2982,7 @@ function calendarCardHTML() {
 
 /* ================= CLOUD SYNC (SUPABASE) ================= */
 function resolveDayNameForSync(dayId, programClientId) {
+  if (dayId === FREE_DAY_ID) return tr('freeWorkoutTitle');
   const found = findDayInAllPrograms(dayId, programClientId);
   return found && found.day ? found.day.name : dayId;
 }
@@ -3227,7 +3291,7 @@ async function _runSyncWithDb(opts) {
     }
 
     if (!active && !userPickedDay) ui.dayId = nextDayId();
-    if (!dayById(ui.dayId)) ui.dayId = (currentProgram().days[0] && currentProgram().days[0].id) || 'd1';
+    if (ui.dayId !== FREE_DAY_ID && !dayById(ui.dayId)) ui.dayId = (currentProgram().days[0] && currentProgram().days[0].id) || 'd1';
 
     syncState.status = 'ok';
     syncState.lastSync = Date.now();
@@ -3335,38 +3399,58 @@ function deleteProgramById(id) {
 
 /* ================= ANTRENMAN ================= */
 function startWorkout() {
-  const progObj = currentProgramObj();
-  const targetDay = dayById(ui.dayId) || progObj.program.days[0];
+  const isFreeTarget = ui.dayId === FREE_DAY_ID;
+  const progObj = isFreeTarget ? null : currentProgramObj();
+  const targetDay = isFreeTarget ? null : (dayById(ui.dayId) || progObj.program.days[0]);
   if (active) {
-    if (active.dayId === targetDay.id && (!active.programId || active.programId === progObj.id)) {
+    const curFree = isFreeSession(active);
+    const isSame = isFreeTarget
+      ? curFree
+      : (!curFree && active.dayId === targetDay.id && (!active.programId || active.programId === progObj.id));
+    if (isSame) {
       ui.inSession = true;
       render(); window.scrollTo(0, 0); keepAwake();
       return;
     }
-    const curDay = dayById(active.dayId);
+    const curDay = curFree ? null : dayById(active.dayId);
     const st = sessionStats(active);
     const msg = tr('activeOverlapConfirm', {
-      cur: curDay ? curDay.name : active.dayId,
+      cur: curFree ? tr('freeWorkoutTitle') : (curDay ? curDay.name : active.dayId),
       sets: st.sets,
-      next: targetDay.name
+      next: isFreeTarget ? tr('freeWorkoutTitle') : targetDay.name
     });
     if (!confirm(msg)) return;
   }
 
-  const sets = {};
-  const weightMults = {};
-  targetDay.exercises.forEach(ex => {
-    const prev = lastSets(targetDay.id, ex.id);
-    sets[ex.id] = [];
-    for (let i = 0; i < ex.sets; i++) {
-      const p = prev && (prev[i] || prev[prev.length - 1]);
-      sets[ex.id].push({ w: p && p.w !== undefined ? String(p.w) : '', r: '' });
-    }
-    const mult = resolveInitialExMult(ex);
-    if (mult === 2) weightMults[ex.id] = 2;
-  });
   clearPendingRestTrigger();
-  active = { dayId: targetDay.id, programId: progObj.id, date: todayISO(), startedAt: Date.now(), restStartedAt: null, note: '', sets, weightMults };
+  if (isFreeTarget) {
+    active = {
+      isFreeWorkout: true,
+      dayId: FREE_DAY_ID,
+      programId: null,
+      date: todayISO(),
+      startedAt: Date.now(),
+      restStartedAt: null,
+      note: '',
+      exercises: [],
+      sets: {},
+      weightMults: {}
+    };
+  } else {
+    const sets = {};
+    const weightMults = {};
+    targetDay.exercises.forEach(ex => {
+      const prev = lastSets(targetDay.id, ex.id);
+      sets[ex.id] = [];
+      for (let i = 0; i < ex.sets; i++) {
+        const p = prev && (prev[i] || prev[prev.length - 1]);
+        sets[ex.id].push({ w: p && p.w !== undefined ? String(p.w) : '', r: '' });
+      }
+      const mult = resolveInitialExMult(ex);
+      if (mult === 2) weightMults[ex.id] = 2;
+    });
+    active = { dayId: targetDay.id, programId: progObj.id, date: todayISO(), startedAt: Date.now(), restStartedAt: null, note: '', sets, weightMults };
+  }
   ui.inSession = true;
   ui.activeNoteOpen = false;
   saveActive(); render(); window.scrollTo(0, 0); keepAwake();
@@ -3374,11 +3458,11 @@ function startWorkout() {
 
 function openFinishModal() {
   flushActiveSave();
-  const day = dayById(active.dayId) || currentProgram().days[0];
-  const dirtySets = Object.values(active.sets).flat().filter(item => String(item.r ?? '').trim());
+  const exList = getActiveExercises(active);
+  const dirtySets = Object.values(active.sets || {}).flat().filter(item => String(item.r ?? '').trim());
   if (dirtySets.some(item => !window.DataLayer.validSet(item))) return alert(tr('invalidSet'));
   let anyReps = false;
-  day.exercises.forEach(ex => {
+  exList.forEach(ex => {
     if ((active.sets[ex.id] || []).some(x => num(x.r))) anyReps = true;
   });
   if (!anyReps) return alert(tr('noRepsAlert'));
@@ -3386,10 +3470,14 @@ function openFinishModal() {
   renderModal();
 }
 
-function buildWorkoutSummaryPayload(s, day) {
+function buildWorkoutSummaryPayload(s, dayOrExercises) {
   const st = sessionStats(s);
-  const progObj = currentProgramObj();
-  const exercises = (day && Array.isArray(day.exercises) ? day.exercises : [])
+  const free = isFreeSession(s);
+  const progObj = free ? null : currentProgramObj();
+  const exList = Array.isArray(dayOrExercises)
+    ? dayOrExercises
+    : (dayOrExercises && Array.isArray(dayOrExercises.exercises) ? dayOrExercises.exercises : []);
+  const exercises = exList
     .map(ex => {
       const arr = s.sets && s.sets[ex.id];
       if (!arr || !arr.length) return null;
@@ -3409,9 +3497,13 @@ function buildWorkoutSummaryPayload(s, day) {
     })
     .filter(Boolean);
 
+  const dayName = free
+    ? (s.dayName || tr('freeWorkoutTitle'))
+    : ((dayOrExercises && !Array.isArray(dayOrExercises) && dayOrExercises.name) || s.dayName || s.dayId);
+
   return {
-    dayName: (day && day.name) || s.dayId,
-    programName: (progObj && progObj.name) || '',
+    dayName,
+    ...(free ? { isFreeWorkout: true } : { programName: (progObj && progObj.name) || '' }),
     sets: st.sets,
     vol: st.vol,
     dur: s.dur,
@@ -3437,10 +3529,12 @@ async function commitFinishWorkout() {
 function finishWorkoutLocked() {
   if (!ui.finishModal || !ui.finishModal.fatigue) return;
   flushActiveSave();
-  const day = dayById(active.dayId) || currentProgram().days[0];
+  const free = isFreeSession(active);
+  const day = free ? null : (dayById(active.dayId) || currentProgram().days[0]);
+  const exList = getActiveExercises(active);
   const out = {};
   const sessionMults = {};
-  day.exercises.forEach(ex => {
+  exList.forEach(ex => {
     const arr = (active.sets[ex.id] || []).filter(x => num(x.r)).map(x => ({ w: x.w, r: x.r }));
     if (arr.length) {
       out[ex.id] = arr;
@@ -3458,11 +3552,12 @@ function finishWorkoutLocked() {
   const s = {
     id,
     date: active.date,
-    dayId: active.dayId,
-    dayName: (day && day.name) || active.dayId,
-    exerciseNames: Object.fromEntries(day.exercises.map(ex => [ex.id,ex.name])),
+    dayId: free ? FREE_DAY_ID : active.dayId,
+    ...(free ? { isFreeWorkout: true } : {}),
+    dayName: free ? tr('freeWorkoutTitle') : ((day && day.name) || active.dayId),
+    exerciseNames: Object.fromEntries(exList.map(ex => [ex.id, ex.name])),
     ...(Object.keys(sessionMults).length ? { weightMults: sessionMults } : {}),
-    programId: active.programId || activeProgramId,
+    programId: free ? undefined : (active.programId || activeProgramId),
     sets: out,
     dur,
     fatigue: ui.finishModal.fatigue,
@@ -3472,7 +3567,8 @@ function finishWorkoutLocked() {
     ...(noteText ? { notes: noteText } : {})
   };
   const summaryPayload = shouldShare
-    ? buildWorkoutSummaryPayload({...s, notes:ui.finishModal.shareNote ? noteText : ''}, day) : null;
+    ? buildWorkoutSummaryPayload({ ...s, notes: ui.finishModal.shareNote ? noteText : '' }, free ? exList : { name: s.dayName, exercises: exList })
+    : null;
   const disk = store.get('at2_sessions',sessions);
   const queue = store.get('at2_pending_saves',pendingSaves).map(String);
   const byId = new Map(disk.map(row => [String(row.id),row]));
@@ -3528,8 +3624,7 @@ function updateActiveVolumeDOM() {
   const volCard = $('.vol-card[data-total-sets]');
   let totalSets = volCard ? Number(volCard.dataset.totalSets) : NaN;
   if (!Number.isFinite(totalSets)) {
-    const day = dayById(active.dayId) || currentProgram().days[0];
-    totalSets = day.exercises.reduce((sum, ex) => sum + ex.sets, 0);
+    totalSets = getActiveExercises(active).reduce((sum, ex) => sum + (Number(ex.sets) || 0), 0);
   }
   const st = sessionStats(active);
   const pct = totalSets ? Math.min(100, Math.round((st.sets / totalSets) * 100)) : 0;
@@ -3572,12 +3667,14 @@ function exerciseCard(ex) {
   } else {
     last = `<div class="last">${tr('firstTimeHint')}</div>`;
   }
+  const canRemove = isFreeSession(active) || !!ex.isExtra;
   return `<div class="card" data-ex="${esc(ex.id)}">
     <div class="ex-head">
       <h3>${esc(ex.name)}</h3>
       <div class="ex-head-right">
         <button type="button" class="mult-toggle${isDouble ? ' active' : ''}" data-mult-toggle="${esc(ex.id)}" aria-pressed="${isDouble ? 'true' : 'false'}" title="${esc(tr('multToggleTitle'))}">2×</button>
         <span class="chip ${ex.type}">${ex.sets} × ${esc(ex.reps)}</span>
+        ${canRemove ? `<button type="button" class="ex-remove-btn" data-ex-remove="${esc(ex.id)}" aria-label="${esc(tr('exRemoveAria'))}" title="${esc(tr('exRemoveAria'))}">✕</button>` : ''}
       </div>
     </div>
     <div class="mult-hint${isDouble ? '' : ' hidden'}" data-mult-hint="${esc(ex.id)}">${esc(tr('multHint'))}</div>
@@ -3655,8 +3752,11 @@ function sorenessCardHTML() {
     ui.soreness.selected = new Set();
     ui.soreness.saving = false;
   }
-  const found = findDayInAllPrograms(sess.dayId, sess.programId);
-  const dayLabel = (found && found.day && found.day.name) || sess.dayName || sess.dayId || tr('tabWorkout');
+  const freeSess = isFreeSession(sess);
+  const found = freeSess ? null : findDayInAllPrograms(sess.dayId, sess.programId);
+  const dayLabel = freeSess
+    ? (sess.dayName || tr('freeWorkoutTitle'))
+    : ((found && found.day && found.day.name) || sess.dayName || sess.dayId || tr('tabWorkout'));
   const chips = SORENESS_MUSCLES.map(m => {
     const sel = ui.soreness.selected.has(m.key);
     const lbl = lang === 'en' ? m.en : m.tr;
@@ -3748,8 +3848,10 @@ function renderWorkout() {
   const prog = progObj.program;
 
   if (active && ui.inSession) {
-    const day = dayById(active.dayId) || prog.days[0];
-    const totalSets = day.exercises.reduce((sum, ex) => sum + ex.sets, 0);
+    const free = isFreeSession(active);
+    const day = free ? null : (dayById(active.dayId) || prog.days[0]);
+    const exList = getActiveExercises(active);
+    const totalSets = exList.reduce((sum, ex) => sum + (Number(ex.sets) || 0), 0);
     const st = sessionStats(active);
     const pct = totalSets ? Math.min(100, Math.round((st.sets / totalSets) * 100)) : 0;
     const backBtn = `<button type="button" class="circle-btn" id="back-home" aria-label="${tr('backAria')}" title="${tr('backBtnTitle')}">${IC.back}</button>`;
@@ -3776,8 +3878,18 @@ function renderWorkout() {
         </div>
       </div>` : ''}
     </div>`;
+    const headTitle = free ? tr('freeWorkoutTitle') : ((day && day.name) || active.dayId);
+    const headSub = free ? tr('freeWorkoutSub') : ((day && day.focus) || progObj.name);
+    const bodyHtml = free && exList.length === 0
+      ? `<div class="sess-empty-card">
+          <h3>${esc(tr('freeEmptyTitle'))}</h3>
+          <p>${esc(tr('freeEmptySub'))}</p>
+          <button type="button" class="btn sm lime" data-open-ex-picker="free">${IC.plus}${esc(tr('addExBtn'))}</button>
+        </div>`
+      : `${exList.map(exerciseCard).join('')}
+        <button type="button" class="btn sec sess-add-ex-btn" data-open-ex-picker="${free ? 'free' : 'session'}">${IC.plus}${esc(tr('addExBtn'))}</button>`;
     return `<div class="sess-sticky-head">` +
-      topbar(esc(day.name), `${esc(day.focus || progObj.name)} · <span class="sess-timer" id="sess-timer">${formatElapsed(active.startedAt)}</span>`, { leftBtn: backBtn }) +
+      topbar(esc(headTitle), `${esc(headSub)} · <span class="sess-timer" id="sess-timer">${formatElapsed(active.startedAt)}</span>`, { leftBtn: backBtn }) +
       `<div class="sess-vol-row">
         <div class="vol-card" data-total-sets="${totalSets}">
           <div class="vol-fill" id="a-fill" style="width:${pct}%"></div>
@@ -3794,7 +3906,7 @@ function renderWorkout() {
       </div>` +
     `</div>
       <div class="desk-sess-grid">
-        <div class="desk-sess-exercises">${noteBoxHtml}${day.exercises.map(exerciseCard).join('')}</div>
+        <div class="desk-sess-exercises">${noteBoxHtml}${bodyHtml}</div>
         <div class="desk-sess-actions">
           <button type="button" class="btn big" id="finish">${IC.check}${tr('finishBtn')}</button>
           <button type="button" class="btn danger" id="cancel">${IC.close}${tr('cancelBtn')}</button>
@@ -3804,16 +3916,18 @@ function renderWorkout() {
 
   const next = nextDayId();
   const days = prog.days;
-  const selected = dayById(ui.dayId) || days[0];
+  const isFreeSelected = ui.dayId === FREE_DAY_ID;
+  const selected = isFreeSelected ? null : (dayById(ui.dayId) || days[0]);
   const today = todayISO();
   const todayWalk = findWalk(today);
   const todayWalkTag = formatWalkTag(todayWalk);
 
   let resumeBar = '';
   if (active) {
-    const found = findDayInAllPrograms(active.dayId, active.programId);
-    const aDayName = found ? found.day.name : active.dayId;
-    const aTotal = found ? found.day.exercises.reduce((sum, ex) => sum + ex.sets, 0) : 0;
+    const aFree = isFreeSession(active);
+    const found = aFree ? null : findDayInAllPrograms(active.dayId, active.programId);
+    const aDayName = aFree ? tr('freeWorkoutTitle') : (found ? found.day.name : active.dayId);
+    const aTotal = getActiveExercises(active).reduce((sum, ex) => sum + (Number(ex.sets) || 0), 0);
     const aSt = sessionStats(active);
     resumeBar = `<button type="button" class="resume-bar" id="resume-active">
       <div class="resume-left">
@@ -3826,7 +3940,7 @@ function renderWorkout() {
 
   const gridCols = days.length === 1 ? 'c1' : (days.length === 2 || days.length === 4 ? 'c2' : 'c3');
   const dayTiles = days.map((d, idx) => {
-    const isSel = d.id === selected.id;
+    const isSel = !isFreeSelected && d.id === selected.id;
     const isNext = d.id === next;
     const setsCount = d.exercises.reduce((s, ex) => s + ex.sets, 0);
     const focusTag = formatShortDayFocus(d);
@@ -3837,10 +3951,22 @@ function renderWorkout() {
     </button>`;
   }).join('');
 
-  const isSelectedActive = active && active.dayId === selected.id && (!active.programId || active.programId === progObj.id);
+  const freeTile = `<button type="button" class="day-tile free-day-tile${isFreeSelected ? ' selected' : ''}" data-day="${FREE_DAY_ID}" aria-pressed="${isFreeSelected ? 'true' : 'false'}" title="${esc(tr('freeWorkoutTitle'))}">
+    <div class="day-num free-day-icon" aria-hidden="true">✦</div>
+    <div class="free-day-body">
+      <div class="free-day-title">${esc(tr('freeWorkoutTitle'))}</div>
+      <div class="free-day-sub">${esc(tr('freeWorkoutSub'))}</div>
+    </div>
+    <span class="free-day-pill">${esc(tr('freeWorkoutPill'))}</span>
+  </button>`;
+
+  const isSelectedActive = isFreeSelected
+    ? !!(active && isFreeSession(active))
+    : !!(active && !isFreeSession(active) && active.dayId === selected.id && (!active.programId || active.programId === progObj.id));
+  const selBtnName = isFreeSelected ? tr('freeWorkoutPill') : selected.name;
   const mainBtnLabel = isSelectedActive
-    ? `${IC.play}${tr('resumeBtn', { name: esc(selected.name) })}`
-    : `${IC.play}${tr('startBtn', { name: esc(selected.name) })}`;
+    ? `${IC.play}${tr('resumeBtn', { name: esc(selBtnName) })}`
+    : `${IC.play}${tr('startBtn', { name: esc(selBtnName) })}`;
 
   const walkBtnLabel = todayWalk
     ? `${tr('walkDoneBtn')}${todayWalkTag ? ' · ' + todayWalkTag : ''}`
@@ -3849,10 +3975,31 @@ function renderWorkout() {
     ${todayWalk ? IC.check : IC.walk}${esc(walkBtnLabel)}
   </button>`;
 
-  const totalSetsSel = selected.exercises.reduce((s, ex) => s + ex.sets, 0);
-  const preview = selected.exercises.map(ex =>
-    `<div class="ex-row"><span class="ex-row-name">${esc(ex.name)}</span><span class="ex-row-meta">${ex.sets} × ${esc(ex.reps)}</span></div>`
-  ).join('');
+  const totalSetsSel = selected ? selected.exercises.reduce((s, ex) => s + ex.sets, 0) : 0;
+  const preview = selected
+    ? selected.exercises.map(ex =>
+        `<div class="ex-row"><span class="ex-row-name">${esc(ex.name)}</span><span class="ex-row-meta">${ex.sets} × ${esc(ex.reps)}</span></div>`
+      ).join('')
+    : '';
+
+  const mobExSectionHtml = selected
+    ? `<div class="mob-ex-section">
+        <button type="button" class="mob-ex-toggle" data-toggle-day-ex="1" aria-expanded="${ui.dayExercisesOpen ? 'true' : 'false'}">
+          <span class="mob-ex-toggle-txt">
+            <b>${esc(selected.name)} ${esc(tr('dayExercisesWord'))}</b>
+            <span class="mob-ex-toggle-meta">· ${selected.exercises.length} ${esc(tr('exercisesShort'))} (${totalSetsSel} ${esc(tr('setsWord'))})</span>
+          </span>
+          <span class="mob-ex-chev" aria-hidden="true">${ui.dayExercisesOpen ? IC.chevU : IC.chevD}</span>
+        </button>
+        ${ui.dayExercisesOpen ? `<div class="mob-ex-body">${preview}</div>` : ''}
+      </div>`
+    : '';
+
+  const deskWkListHtml = selected
+    ? `<div class="sec-head"><h2>${esc(selected.name)}${selected.focus ? ' · ' + esc(selected.focus) : ''}</h2><span>${totalSetsSel} ${tr('setsWord')}</span></div>
+       <div class="list-card">${preview}</div>`
+    : `<div class="sec-head"><h2>${esc(tr('freeWorkoutTitle'))}</h2><span>${esc(tr('freeWorkoutPill'))}</span></div>
+       <div class="list-card"><div class="empty">${esc(tr('freeDeskHint'))}</div></div>`;
 
   const vol7 = volumeSince(7);
   const volTarget = Math.max(12000, vol7);
@@ -3876,23 +4023,14 @@ function renderWorkout() {
         ${sorenessCardHTML()}
         <div class="start-panel">
           <div class="day-grid ${gridCols}">${dayTiles}</div>
+          ${freeTile}
           <button type="button" class="btn big lime" id="start">${mainBtnLabel}</button>
-          <div class="mob-ex-section">
-            <button type="button" class="mob-ex-toggle" data-toggle-day-ex="1" aria-expanded="${ui.dayExercisesOpen ? 'true' : 'false'}">
-              <span class="mob-ex-toggle-txt">
-                <b>${esc(selected.name)} ${esc(tr('dayExercisesWord'))}</b>
-                <span class="mob-ex-toggle-meta">· ${selected.exercises.length} ${esc(tr('exercisesShort'))} (${totalSetsSel} ${esc(tr('setsWord'))})</span>
-              </span>
-              <span class="mob-ex-chev" aria-hidden="true">${ui.dayExercisesOpen ? IC.chevU : IC.chevD}</span>
-            </button>
-            ${ui.dayExercisesOpen ? `<div class="mob-ex-body">${preview}</div>` : ''}
-          </div>
+          ${mobExSectionHtml}
         </div>
         <div class="action-stack">${walkBtn}</div>
       </div>
       <div class="desk-wk-list">
-        <div class="sec-head"><h2>${esc(selected.name)}${selected.focus ? ' · ' + esc(selected.focus) : ''}</h2><span>${totalSetsSel} ${tr('setsWord')}</span></div>
-        <div class="list-card">${preview}</div>
+        ${deskWkListHtml}
       </div>
       <div class="desk-wk-coach">
         ${aiCardHTML()}
@@ -3995,7 +4133,8 @@ function renderHistory() {
     }
 
     const s = entry.session;
-    const found = findDayInAllPrograms(s.dayId, s.programId);
+    const freeSess = isFreeSession(s);
+    const found = freeSess ? null : findDayInAllPrograms(s.dayId, s.programId);
     const day = found ? found.day : null;
     const idx = found ? found.idx : -1;
     const st = sessionStats(s);
@@ -4030,9 +4169,9 @@ function renderHistory() {
     }
     return `<div class="hist-item" data-hist-id="${esc(key)}">
       <div class="hist-top">
-        <div class="hist-badge">${idx >= 0 ? idx + 1 : '•'}</div>
+        ${freeSess ? '<div class="hist-badge free-badge">✦</div>' : `<div class="hist-badge">${idx >= 0 ? idx + 1 : '•'}</div>`}
         <div class="hist-meta">
-          <div class="hist-meta-top"><b>${fmtDate(s.date)} · ${esc(s.dayName || (day ? day.name : s.dayId))}</b>${fatBadge}${walkPill}</div>
+          <div class="hist-meta-top"><b>${fmtDate(s.date)} · ${esc(freeSess ? (s.dayName || tr('freeWorkoutTitle')) : (s.dayName || (day ? day.name : s.dayId)))}</b>${fatBadge}${walkPill}</div>
           <div class="mini">${st.sets} ${tr('setsWord')} · ${fmtNum(st.vol)} kg${s.dur ? ' · ' + s.dur + ' ' + tr('minUnit') : ''}${isPending ? ' · ' + tr('pendingTag') : ''}</div>
         </div>
         <button type="button" class="ghost toggle-hist" aria-label="${tr('detailLabel')} ${fmtDate(s.date)}" aria-expanded="${isOpen}" data-key="${esc(key)}">${isOpen ? IC.chevU : IC.chevD}</button>
@@ -4522,10 +4661,14 @@ document.addEventListener('touchstart', e => {
 document.addEventListener('touchmove', e => {
   if (!scrollLockState.locked) return;
   const scroller = e.target && e.target.closest
-    ? e.target.closest('.sheet, .gif-grid-scroll, textarea')
+    ? e.target.closest('.sheet, .gif-grid-scroll, .ex-picker-list, .ex-picker-chips, textarea')
     : null;
   if (!scroller) {
     e.preventDefault();
+    return;
+  }
+  if (scroller.classList && scroller.classList.contains('ex-picker-chips')) {
+    if (scroller.scrollWidth <= scroller.clientWidth + 1) e.preventDefault();
     return;
   }
   const maxScroll = scroller.scrollHeight - scroller.clientHeight;
@@ -4549,6 +4692,179 @@ if (typeof MutationObserver === 'function') {
   if (mRootEl) scrollLockObserver.observe(mRootEl, { childList: true });
 }
 
+/* ================= ORTAK HAREKET SEÇİCİ ================= */
+function getExerciseCatalogSafe() {
+  const cat = window.ExerciseCatalog;
+  if (cat && Array.isArray(cat.GROUPS) && typeof cat.search === 'function') return cat;
+  return {
+    GROUPS: [{ id: 'all', tr: 'Tümü', en: 'All' }],
+    EXERCISES: [],
+    search: () => [],
+    getGroupLabel: (g, l) => (g === 'all' ? (l === 'en' ? 'All' : 'Tümü') : String(g || '')),
+    findById: () => null
+  };
+}
+
+function getPickerExistingIds(mode, dayIdx) {
+  const set = new Set();
+  if (mode === 'editor') {
+    const ed = ui.editingProgram;
+    const d = ed && ed.days && ed.days[dayIdx];
+    if (d && Array.isArray(d.exercises)) {
+      d.exercises.forEach(x => { if (x && x.id) set.add(x.id); });
+    }
+    return set;
+  }
+  if (active) {
+    getActiveExercises(active).forEach(x => { if (x && x.id) set.add(x.id); });
+  }
+  return set;
+}
+
+function openExercisePicker(mode, dayIdx) {
+  ui.exercisePicker = {
+    mode: mode === 'free' ? 'free' : (mode === 'editor' ? 'editor' : 'session'),
+    dayIdx: mode === 'editor' ? dayIdx : undefined,
+    query: '',
+    group: 'all',
+    customName: ''
+  };
+  renderModal();
+}
+
+function renderExercisePickerListData(picker) {
+  const cat = getExerciseCatalogSafe();
+  const list = cat.search({ query: picker.query || '', group: picker.group || 'all', limit: 200 });
+  const existing = getPickerExistingIds(picker.mode, picker.dayIdx);
+  if (!list || !list.length) {
+    return {
+      count: 0,
+      html: `<div class="ex-picker-empty">${esc(tr('exPickerEmpty'))}</div>`
+    };
+  }
+  const html = list.map(ex => {
+    const isAdded = picker.mode !== 'editor' && existing.has(ex.id);
+    const grpLabel = typeof cat.getGroupLabel === 'function' ? cat.getGroupLabel(ex.group, lang) : ex.group;
+    const typeLabel = ex.type === 'compound' ? tr('compoundOpt') : tr('isoOpt');
+    const eqText = ex.equipment ? String(ex.equipment) : '';
+    const metaParts = [grpLabel, eqText, typeLabel].filter(Boolean).join(' · ');
+    return `<button type="button" class="ex-picker-item${isAdded ? ' is-added' : ''}" data-ex-pick="${esc(ex.id)}">
+      <div class="ex-picker-item-main">
+        <div class="ex-picker-item-name">${esc(ex.name)}</div>
+        <div class="ex-picker-item-meta">${esc(metaParts)}${ex.doubleWeight === true ? ' <span class="ex-picker-item-badge">2×</span>' : ''}</div>
+      </div>
+      <span class="ex-picker-item-act">${isAdded ? esc(tr('existsPill')) : '+'}</span>
+    </button>`;
+  }).join('');
+  return { count: list.length, html };
+}
+
+function updateExercisePickerListDOM() {
+  const picker = ui.exercisePicker;
+  if (!picker) return;
+  const listEl = $('#ex-picker-list');
+  const countEl = $('#ex-picker-count');
+  const data = renderExercisePickerListData(picker);
+  if (listEl) {
+    listEl.innerHTML = data.html;
+    listEl.scrollTop = 0;
+  }
+  if (countEl) countEl.textContent = tr('exPickerCount', { n: data.count });
+  document.querySelectorAll('#modal-root .ex-picker-chip[data-ex-group]').forEach(ch => {
+    const activeChip = ch.dataset.exGroup === (picker.group || 'all');
+    ch.classList.toggle('active', activeChip);
+    ch.setAttribute('aria-selected', activeChip ? 'true' : 'false');
+  });
+}
+
+function addExerciseFromPicker(exMeta) {
+  const picker = ui.exercisePicker;
+  if (!picker || !exMeta || !exMeta.name) return;
+  const cleanName = String(exMeta.name).trim().slice(0, 80);
+  if (!cleanName) return;
+  const cleanType = exMeta.type === 'compound' ? 'compound' : 'iso';
+  const isDouble = exMeta.doubleWeight === true;
+
+  if (picker.mode === 'editor') {
+    const ed = ui.editingProgram;
+    const d = ed && ed.days && ed.days[picker.dayIdx];
+    if (!d) return;
+    if (d.exercises.length >= 20) {
+      showToast(tr('exLimitReached'));
+      return;
+    }
+    const used = new Set(d.exercises.map(x => x.id));
+    let finalId = slugId(exMeta.id || cleanName, 'ex');
+    if (used.has(finalId)) {
+      let k = 2;
+      while (used.has(finalId + '_' + k)) k++;
+      finalId = finalId + '_' + k;
+    }
+    d.exercises.push(E(finalId, cleanName, 3, '8-12', cleanType, '', isDouble));
+    ui.exercisePicker = null;
+    renderModal();
+    render();
+    showToast(tr('exAddedToast', { name: cleanName }));
+    return;
+  }
+
+  if (!active) {
+    ui.exercisePicker = null;
+    renderModal();
+    return;
+  }
+  const exId = String(exMeta.id || slugId(cleanName, 'ex'));
+  if (getActiveExercises(active).some(x => x && x.id === exId)) {
+    showToast(tr('exAlreadyAdded'));
+    return;
+  }
+  const exObj = {
+    id: exId,
+    name: cleanName,
+    sets: 3,
+    reps: '8-12',
+    type: cleanType,
+    doubleWeight: isDouble,
+    ...(picker.mode === 'session' ? { isExtra: true } : {})
+  };
+  if (picker.mode === 'free') {
+    if (!Array.isArray(active.exercises)) active.exercises = [];
+    active.exercises.push(exObj);
+  } else {
+    if (!Array.isArray(active.extraExercises)) active.extraExercises = [];
+    active.extraExercises.push(exObj);
+  }
+  if (!active.sets || typeof active.sets !== 'object') active.sets = {};
+  const prev = lastSets(active.dayId, exObj.id);
+  active.sets[exObj.id] = [];
+  for (let i = 0; i < 3; i++) {
+    const p = prev && (prev[i] || prev[prev.length - 1]);
+    active.sets[exObj.id].push({ w: p && p.w !== undefined ? String(p.w) : '', r: '' });
+  }
+  if (!active.weightMults || typeof active.weightMults !== 'object') active.weightMults = {};
+  const mult = resolveInitialExMult(exObj);
+  if (mult === 2) active.weightMults[exObj.id] = 2;
+  saveActive();
+  ui.exercisePicker = null;
+  renderModal();
+  render();
+  showToast(tr('exAddedToast', { name: cleanName }));
+}
+
+function handleCustomExerciseAdd() {
+  const picker = ui.exercisePicker;
+  if (!picker) return;
+  const inp = $('#ex-picker-custom-input');
+  const raw = (inp ? inp.value : picker.customName) || '';
+  const cleanName = raw.trim().slice(0, 80);
+  if (!cleanName) {
+    if (inp) inp.focus();
+    return;
+  }
+  const id = 'custom_' + slugId(cleanName, 'ex') + '_' + Date.now().toString(36).slice(-4);
+  addExerciseFromPicker({ id, name: cleanName, type: 'iso', doubleWeight: false });
+}
+
 /* ================= BİTİRME YORGUNLUK MODALI ================= */
 function renderModal() {
   const root = $('#modal-root');
@@ -4561,6 +4877,47 @@ function renderModal() {
 }
 
 function renderModalContent(root) {
+  if (ui.exercisePicker) {
+    const p = ui.exercisePicker;
+    const cat = getExerciseCatalogSafe();
+    const groups = Array.isArray(cat.GROUPS) ? cat.GROUPS : [{ id: 'all', tr: 'Tümü', en: 'All' }];
+    const chipsHtml = groups.map(g => {
+      const gid = typeof g === 'string' ? g : g.id;
+      const lbl = typeof cat.getGroupLabel === 'function'
+        ? cat.getGroupLabel(gid, lang)
+        : (typeof g === 'string' ? g : (lang === 'en' ? (g.en || g.tr || gid) : (g.tr || g.en || gid)));
+      const activeChip = gid === (p.group || 'all');
+      return `<button type="button" class="ex-picker-chip${activeChip ? ' active' : ''}" role="tab" aria-selected="${activeChip ? 'true' : 'false'}" data-ex-group="${esc(gid)}">${esc(lbl)}</button>`;
+    }).join('');
+    const listData = renderExercisePickerListData(p);
+    const pickerSub = p.mode === 'free'
+      ? tr('exPickerSubFree')
+      : (p.mode === 'editor' ? tr('exPickerSubEditor') : tr('exPickerSubSession'));
+    root.innerHTML = `<div class="sheet-bg" id="sheet-bg">
+      <div class="sheet ex-picker-sheet" role="dialog" aria-modal="true" aria-label="${esc(tr('exPickerTitle'))}">
+        <div class="ex-picker-top">
+          <div class="sheet-head">
+            <div>
+              <h3>${esc(tr('exPickerTitle'))}</h3>
+              <p class="sub">${esc(pickerSub)}</p>
+            </div>
+            <button type="button" class="circle-btn" id="ex-picker-close" aria-label="${esc(tr('close'))}">${IC.close}</button>
+          </div>
+          <div class="ex-picker-search-wrap">
+            <input class="inp ex-picker-search" id="ex-picker-search" type="search" autocomplete="off" placeholder="${esc(tr('exPickerSearchPh'))}" value="${esc(p.query || '')}">
+          </div>
+          <div class="ex-picker-count" id="ex-picker-count">${esc(tr('exPickerCount', { n: listData.count }))}</div>
+        </div>
+        <div class="ex-picker-chips" role="tablist">${chipsHtml}</div>
+        <div class="ex-picker-list" id="ex-picker-list">${listData.html}</div>
+        <div class="ex-picker-custom">
+          <input class="inp" id="ex-picker-custom-input" type="text" maxlength="80" placeholder="${esc(tr('exPickerCustomPh'))}" value="${esc(p.customName || '')}">
+          <button type="button" class="btn sm" id="ex-picker-custom-add">${IC.plus}${esc(tr('exPickerCustomAdd'))}</button>
+        </div>
+      </div>
+    </div>`;
+    return;
+  }
   if (ui.finishModal) {
     const m = ui.finishModal;
     const opts = [1, 2, 3].map(level => {
@@ -5218,21 +5575,23 @@ view.addEventListener('click', async e => {
       else delete active.weightMults[exId];
       saveActive();
 
-      const progObj = programs.find(p => p.id === (active.programId || activeProgramId)) || currentProgramObj();
-      const dayObj = progObj && progObj.program && progObj.program.days
+      const free = isFreeSession(active);
+      const progObj = free ? null : (programs.find(p => p.id === (active.programId || activeProgramId)) || currentProgramObj());
+      const dayObj = !free && progObj && progObj.program && progObj.program.days
         ? (progObj.program.days.find(d => d.id === active.dayId) || progObj.program.days[0])
-        : dayById(active.dayId);
-      const exObj = dayObj && Array.isArray(dayObj.exercises) ? dayObj.exercises.find(e => e.id === exId) : null;
-      const resolvedName = (exObj && exObj.name) || exName(exId);
+        : (free ? null : dayById(active.dayId));
+      const progExObj = dayObj && Array.isArray(dayObj.exercises) ? dayObj.exercises.find(e => e.id === exId) : null;
+      const activeExObj = getActiveExercises(active).find(e => e.id === exId) || null;
+      const resolvedName = (activeExObj && activeExObj.name) || (progExObj && progExObj.name) || exName(exId);
       const multKey = normExMultKey(resolvedName);
       if (multKey) {
         if (nextMult === 2) exWeightMults[multKey] = 2;
         else exWeightMults[multKey] = 1;
         store.set('at2_ex_mults', exWeightMults);
       }
-      if (exObj && progObj) {
-        if (nextMult === 2) exObj.doubleWeight = true;
-        else delete exObj.doubleWeight;
+      if (progExObj && progObj) {
+        if (nextMult === 2) progExObj.doubleWeight = true;
+        else delete progExObj.doubleWeight;
         saveProgramsLocal();
         if (!pendingProgUpserts.includes(progObj.id)) pendingProgUpserts.push(progObj.id);
         saveQueue();
@@ -5293,7 +5652,8 @@ view.addEventListener('click', async e => {
         const bodyEl = sec.querySelector('.mob-ex-body');
         if (ui.dayExercisesOpen) {
           if (!bodyEl) {
-            const selected = dayById(ui.dayId) || (currentProgram().days && currentProgram().days[0]);
+            const selected = ui.dayId === FREE_DAY_ID ? null : (dayById(ui.dayId) || (currentProgram().days && currentProgram().days[0]));
+            if (!selected) return;
             const preview = selected && Array.isArray(selected.exercises)
               ? selected.exercises.map(ex =>
                   `<div class="ex-row"><span class="ex-row-name">${esc(ex.name)}</span><span class="ex-row-meta">${ex.sets} × ${esc(ex.reps)}</span></div>`
@@ -5321,6 +5681,31 @@ view.addEventListener('click', async e => {
           if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
         });
       }
+      return;
+    }
+    const openPickerBtn = t.closest('[data-open-ex-picker]');
+    if (openPickerBtn && active && ui.inSession) {
+      const mode = openPickerBtn.dataset.openExPicker === 'free' ? 'free' : 'session';
+      openExercisePicker(mode);
+      return;
+    }
+    const remExBtn = t.closest('[data-ex-remove]');
+    if (remExBtn && active && ui.inSession) {
+      const exId = remExBtn.dataset.exRemove;
+      const list = isFreeSession(active) ? active.exercises : active.extraExercises;
+      if (!Array.isArray(list)) return;
+      const idx = list.findIndex(x => x && x.id === exId);
+      if (idx < 0) return;
+      const ex = list[idx];
+      const setsArr = (active.sets && active.sets[exId]) || [];
+      const hasReps = setsArr.some(s => num(s.r) > 0);
+      if (hasReps && !confirm(tr('exRemoveConfirm', { name: ex.name }))) return;
+      list.splice(idx, 1);
+      if (active.sets) delete active.sets[exId];
+      if (active.weightMults) delete active.weightMults[exId];
+      if (pendingRestSetKey && pendingRestSetKey.startsWith(exId + ':')) clearPendingRestTrigger();
+      saveActive();
+      render();
       return;
     }
     if (t.id === 'start') return startWorkout();
@@ -5658,7 +6043,7 @@ view.addEventListener('click', async e => {
         lang = nextLang;
         store.set('at2_lang', lang);
         render();
-        if (ui.finishModal || ui.walkModal || ui.groupInfoOpen || ui.shareProgramModal || ui.sharedProgramModal || ui.memberProfileModal || ui.noticeModal || ui.rankGuideModal || ui.userRankModal) renderModal();
+        if (ui.finishModal || ui.walkModal || ui.groupInfoOpen || ui.shareProgramModal || ui.sharedProgramModal || ui.memberProfileModal || ui.noticeModal || ui.rankGuideModal || ui.userRankModal || ui.exercisePicker) renderModal();
       }
       return;
     }
@@ -5774,10 +6159,12 @@ view.addEventListener('click', async e => {
         render(); return;
       }
       if (t.classList.contains('ed-ex-add')) {
-        const d = ed.days[+t.dataset.di];
-        if (d.exercises.length >= 20) return;
-        d.exercises.push(E('hareket_' + (d.exercises.length + 1), '', 3, '8-12', 'iso', ''));
-        render(); return;
+        const di = +t.dataset.di;
+        const d = ed.days[di];
+        if (!d) return;
+        if (d.exercises.length >= 20) { showToast(tr('exLimitReached')); return; }
+        openExercisePicker('editor', di);
+        return;
       }
       if (t.classList.contains('ed-ex-del')) {
         const d = ed.days[+t.dataset.di];
@@ -6084,6 +6471,15 @@ function copySharedProgramByItemId(rawItemId) {
 
 const modalRoot = $('#modal-root');
 modalRoot.addEventListener('input', e => {
+  if (e.target.id === 'ex-picker-search' && ui.exercisePicker) {
+    ui.exercisePicker.query = e.target.value;
+    updateExercisePickerListDOM();
+    return;
+  }
+  if (e.target.id === 'ex-picker-custom-input' && ui.exercisePicker) {
+    ui.exercisePicker.customName = e.target.value;
+    return;
+  }
   if (e.target.id === 'finish-note' && ui.finishModal) {
     const val = e.target.value.slice(0, 300);
     ui.finishModal.notes = val;
@@ -6124,7 +6520,50 @@ modalRoot.addEventListener('change', e => {
     if (lbl) lbl.classList.toggle('checked', ui.walkModal.shareToGroup);
   }
 });
+modalRoot.addEventListener('keydown', e => {
+  if (!ui.exercisePicker) return;
+  if (e.key === 'Enter' && e.target && e.target.id === 'ex-picker-custom-input') {
+    e.preventDefault();
+    handleCustomExerciseAdd();
+  } else if (e.key === 'Escape') {
+    ui.exercisePicker = null;
+    renderModal();
+  }
+});
 modalRoot.addEventListener('click', async e => {
+  if (ui.exercisePicker) {
+    const t = e.target.closest('button') || e.target;
+    if (e.target.id === 'sheet-bg' || t.id === 'ex-picker-close') {
+      ui.exercisePicker = null;
+      renderModal();
+      return;
+    }
+    const chipBtn = t.closest('[data-ex-group]');
+    if (chipBtn) {
+      ui.exercisePicker.group = chipBtn.dataset.exGroup || 'all';
+      updateExercisePickerListDOM();
+      return;
+    }
+    if (t.id === 'ex-picker-custom-add') {
+      handleCustomExerciseAdd();
+      return;
+    }
+    const pickBtn = t.closest('[data-ex-pick]');
+    if (pickBtn) {
+      const cat = getExerciseCatalogSafe();
+      const catEx = typeof cat.findById === 'function' ? cat.findById(pickBtn.dataset.exPick) : null;
+      if (catEx) {
+        addExerciseFromPicker({
+          id: catEx.id,
+          name: catEx.name,
+          type: catEx.type || 'iso',
+          doubleWeight: catEx.doubleWeight === true
+        });
+      }
+      return;
+    }
+    return;
+  }
   if (ui.rankGuideModal) {
     const t = e.target.closest('button') || e.target;
     if (e.target.id === 'sheet-bg' || t.id === 'rank-guide-close') {
@@ -6423,7 +6862,7 @@ window.addEventListener('online', () => {
 });
 if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 
-if (!dayById(ui.dayId)) ui.dayId = (currentProgram().days[0] && currentProgram().days[0].id) || 'd1';
+if (ui.dayId !== FREE_DAY_ID && !dayById(ui.dayId)) ui.dayId = (currentProgram().days[0] && currentProgram().days[0].id) || 'd1';
 render();
 keepAwake();
 initAuth().then(() => syncWithDb());

@@ -32,6 +32,7 @@ window.DataLayer = (function () {
   }
 
   const DOUBLE_SUFFIX_RE = /\s*\(2×\)\s*$/;
+  const FREE_DAY_ID = 'free';
   function stripDoubleSuffix(name) {
     return String(name || '').replace(DOUBLE_SUFFIX_RE, '').trim();
   }
@@ -278,23 +279,27 @@ window.DataLayer = (function () {
       updatedAt: r.updated_at,
     }));
 
-    const sessions = sessionRows.map((r) => ({
-      id: r.client_id,
-      dbId: r.id,
-      date: r.workout_date,
-      dayId: r.day_id,
-      dayName: r.day_name || '',
-      dur: r.duration_min ?? undefined,
-      fatigue: r.fatigue ?? undefined,
-      notes: r.notes ?? undefined,
-      programId: r.program_client_id ?? undefined,
-      createdAt: r.created_at || undefined,
-      soreMuscles: Array.isArray(r.sore_muscles) ? r.sore_muscles : [],
-      sorenessLoggedAt: r.soreness_logged_at || null,
-      exerciseNames: namesBySession[r.id] || {},
-      ...(weightMultsBySession[r.id] ? { weightMults: weightMultsBySession[r.id] } : {}),
-      sets: setsBySession[r.id] || {},
-    }));
+    const sessions = sessionRows.map((r) => {
+      const isFree = r.day_id === FREE_DAY_ID;
+      return {
+        id: r.client_id,
+        dbId: r.id,
+        date: r.workout_date,
+        dayId: r.day_id,
+        ...(isFree ? { isFreeWorkout: true } : {}),
+        dayName: r.day_name || (isFree ? 'Serbest Antrenman' : ''),
+        dur: r.duration_min ?? undefined,
+        fatigue: r.fatigue ?? undefined,
+        notes: r.notes ?? undefined,
+        programId: isFree ? undefined : (r.program_client_id ?? undefined),
+        createdAt: r.created_at || undefined,
+        soreMuscles: Array.isArray(r.sore_muscles) ? r.sore_muscles : [],
+        sorenessLoggedAt: r.soreness_logged_at || null,
+        exerciseNames: namesBySession[r.id] || {},
+        ...(weightMultsBySession[r.id] ? { weightMults: weightMultsBySession[r.id] } : {}),
+        sets: setsBySession[r.id] || {},
+      };
+    });
 
     const walks = (walkRes.data || [])
       .map((r) => normalizeWalkEntry(r))
@@ -433,14 +438,16 @@ window.DataLayer = (function () {
     for (let i = 0; i < items.length; i++) {
       const s = items[i];
       const clientId = String(s.id);
-      const dayId = String(s.dayId || 'd1');
-      const progClientId = s.programId ? String(s.programId) : null;
+      const rawDayId = String(s.dayId || 'd1');
+      const isFree = !!(s.isFreeWorkout || rawDayId === FREE_DAY_ID);
+      const dayId = isFree ? FREE_DAY_ID : rawDayId;
+      const progClientId = isFree ? null : (s.programId ? String(s.programId) : null);
 
       let dayName = typeof s.dayName === 'string' ? s.dayName.trim() : '';
-      if (!dayName && typeof resolveDayNameFn === 'function') {
+      if (!dayName && !isFree && typeof resolveDayNameFn === 'function') {
         dayName = resolveDayNameFn(dayId, progClientId || undefined) || '';
       }
-      if (!dayName) dayName = dayId;
+      if (!dayName) dayName = isFree ? 'Serbest Antrenman' : dayId;
 
       const durNum = parseNumber(s.dur);
       const durationMin = durNum !== null && durNum >= 0 ? Math.round(durNum) : null;
@@ -459,7 +466,7 @@ window.DataLayer = (function () {
       for (let e = 0; e < exIds.length; e++) {
         const exId = exIds[e];
         const arr = Array.isArray(setsObj[exId]) ? setsObj[exId] : [];
-        const rawBaseName = s.exerciseNames?.[exId] || (typeof resolveExerciseNameFn === 'function'
+        const rawBaseName = s.exerciseNames?.[exId] || (!isFree && typeof resolveExerciseNameFn === 'function'
           ? resolveExerciseNameFn(exId, progClientId || undefined, dayId) : null) || exId;
         const baseName = stripDoubleSuffix(rawBaseName) || String(exId);
         const mult = getSessionExMult(s, exId);
@@ -782,10 +789,15 @@ window.DataLayer = (function () {
         });
       }
 
-      sessions = rows.map((r) => ({
-        ...r,
-        exercises: exBySession[r.id] || [],
-      }));
+      sessions = rows.map((r) => {
+        const isFree = r.day_id === FREE_DAY_ID;
+        return {
+          ...r,
+          ...(isFree ? { isFreeWorkout: true } : {}),
+          day_name: r.day_name || (isFree ? 'Serbest Antrenman' : r.day_name),
+          exercises: exBySession[r.id] || [],
+        };
+      });
     }
 
     return {

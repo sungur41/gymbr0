@@ -488,18 +488,21 @@ export async function handleAnalyze(
     const totalCount = sessionsRes.count ?? sessionRows.length;
 
     const sessionLines = sessionRows.map((s) => {
-      const matchedProg =
-        (s.program_id ? progByUuid.get(String(s.program_id)) : undefined) ??
-        (s.program_client_id ? progByClientId.get(String(s.program_client_id)) : undefined) ??
-        null;
+      const isFree = s.day_id === "free";
+      const matchedProg = isFree
+        ? null
+        : (s.program_id ? progByUuid.get(String(s.program_id)) : undefined) ??
+          (s.program_client_id ? progByClientId.get(String(s.program_client_id)) : undefined) ??
+          null;
       const exMap = setsBySession.get(String(s.id));
       const parts: string[] = [];
       if (exMap) {
         for (const [exId, entry] of exMap.entries()) {
-          const meta =
-            findExMetaInProgram(matchedProg, exId) ??
-            findExMetaInProgram(activeProgRow, exId) ??
-            exMeta.get(exId);
+          const meta = isFree
+            ? null
+            : findExMetaInProgram(matchedProg, exId) ??
+              findExMetaInProgram(activeProgRow, exId) ??
+              exMeta.get(exId);
           const rawFallback = entry.nameFallback || "";
           const isDoubleFromSet = /\s*\(2×\)\s*$/i.test(rawFallback);
           const cleanFallback = rawFallback.replace(/\s*\(2×\)\s*$/i, "").trim();
@@ -514,11 +517,17 @@ export async function handleAnalyze(
           parts.push(`${label}: ${entry.sets.join(", ")}`);
         }
       }
-      const dName =
-        (typeof s.day_name === "string" && s.day_name.trim()) ||
-        findDayNameInProgram(matchedProg, s.day_id) ||
-        findDayNameInProgram(activeProgRow, s.day_id) ||
-        s.day_id;
+      const rawDayName = typeof s.day_name === "string" ? s.day_name.trim() : "";
+      const dName = isFree
+        ? (rawDayName && rawDayName !== "free"
+            ? rawDayName
+            : isEn
+            ? "Free Workout"
+            : "Serbest Antrenman")
+        : rawDayName ||
+          findDayNameInProgram(matchedProg, s.day_id) ||
+          findDayNameInProgram(activeProgRow, s.day_id) ||
+          s.day_id;
       const dur = s.duration_min ? ` · ${s.duration_min} ${isEn ? "min" : "dk"}` : "";
       const fat =
         s.fatigue && FATIGUE_LABEL[lang][s.fatigue]

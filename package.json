@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check:js": "node --check public/history-tools.js && node --check public/local-journal.js && node --check public/app.js && node --check public/data-layer.js && node --check public/lime-ranks.js && node --check public/group-chat.js && node --check public/supabase-client.js && node --check public/supabase-config.js && node --check public/sw.js",
+    "check:js": "node --check public/history-tools.js && node --check public/local-journal.js && node --check public/app.js && node --check public/data-layer.js && node --check public/lime-ranks.js && node --check public/group-chat.js && node --check public/exercises.js && node --check public/supabase-client.js && node --check public/supabase-config.js && node --check public/sw.js",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "deploy:dry": "wrangler deploy --dry-run",
