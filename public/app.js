@@ -987,6 +987,7 @@ const I18N = {
     repsCol: 'TEKRAR',
     finishSummaryLine: '{sets} set · {vol} kg toplam hacim',
     freeWorkoutTitle: 'Serbest Antrenman',
+    freeWorkoutBtn: 'Serbest antrenman',
     freeWorkoutSub: 'Sırayı bozmaz · İstediğin hareketleri seç',
     freeWorkoutPill: 'Serbest',
     freeEmptyTitle: 'Hareket seçerek başla',
@@ -1381,6 +1382,7 @@ const I18N = {
     repsCol: 'REPS',
     finishSummaryLine: '{sets} sets · {vol} kg total volume',
     freeWorkoutTitle: 'Free Workout',
+    freeWorkoutBtn: 'Free workout',
     freeWorkoutSub: 'Keeps rotation · Pick any exercises',
     freeWorkoutPill: 'Free',
     freeEmptyTitle: 'Start by adding exercises',
@@ -3951,14 +3953,7 @@ function renderWorkout() {
     </button>`;
   }).join('');
 
-  const freeTile = `<button type="button" class="day-tile free-day-tile${isFreeSelected ? ' selected' : ''}" data-day="${FREE_DAY_ID}" aria-pressed="${isFreeSelected ? 'true' : 'false'}" title="${esc(tr('freeWorkoutTitle'))}">
-    <div class="day-num free-day-icon" aria-hidden="true">✦</div>
-    <div class="free-day-body">
-      <div class="free-day-title">${esc(tr('freeWorkoutTitle'))}</div>
-      <div class="free-day-sub">${esc(tr('freeWorkoutSub'))}</div>
-    </div>
-    <span class="free-day-pill">${esc(tr('freeWorkoutPill'))}</span>
-  </button>`;
+  const freeTile = `<button type="button" class="day-tile free-day-tile${isFreeSelected ? ' selected' : ''}" data-day="${FREE_DAY_ID}" aria-pressed="${isFreeSelected ? 'true' : 'false'}">${IC.plus}<span>${esc(tr('freeWorkoutBtn'))}</span></button>`;
 
   const isSelectedActive = isFreeSelected
     ? !!(active && isFreeSession(active))
