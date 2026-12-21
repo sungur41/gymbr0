@@ -40,6 +40,7 @@
     ['ex_push_up', 'Push-Up', 'chest', 'Bodyweight', 'compound', false, 'sinav pushup push up gogus vucut agirligi chest'],
     ['ex_incline_push_up', 'Incline Push-Up', 'chest', 'Bodyweight', 'compound', false, 'alt gogus egimli sinav incline pushup push up chest'],
     ['ex_decline_push_up', 'Decline Push-Up', 'chest', 'Bodyweight', 'compound', false, 'ust gogus ayak yukarda sinav decline pushup push up chest'],
+    ['ex_knee_push_up', 'Knee Push-Up', 'chest', 'Bodyweight', 'compound', false, 'gogus diz ustu sinav knee pushup push up baslangic'],
 
     // ---- BACK (26) ----
     ['ex_pull_up', 'Pull-Up', 'back', 'Bodyweight', 'compound', false, 'sirt kanat barfiks genis tutus pullup pull up lat'],
@@ -68,6 +69,9 @@
     ['ex_inverted_row', 'Inverted Row', 'back', 'Bodyweight', 'compound', false, 'sirt bar altinda cekis australian pullup inverted row'],
     ['ex_barbell_shrug', 'Barbell Shrug', 'back', 'Barbell', 'iso', false, 'trapez ust sirt omuz barbell shrug omuz silkme'],
     ['ex_db_shrug', 'Dumbbell Shrug', 'back', 'Dumbbell', 'iso', true, 'trapez ust sirt omuz dambil dumbbell shrug omuz silkme'],
+    ['ex_prone_y_raise', 'Prone Y-T-W Raise', 'back', 'Bodyweight', 'iso', false, 'ust sirt arka omuz yerde prone y raise ytw postur'],
+    ['ex_band_row', 'Resistance Band Seated Row', 'back', 'Band', 'compound', false, 'sirt direnc bandi lastik cekis band row ev'],
+    ['ex_band_pull_apart', 'Resistance Band Pull-Apart', 'back', 'Band', 'iso', false, 'ust sirt arka omuz direnc bandi lastik pull apart'],
 
     // ---- SHOULDERS (22) ----
     ['ex_barbell_ohp', 'Overhead Barbell Press', 'shoulders', 'Barbell', 'compound', false, 'omuz on omuz barbell ohp military press omuz itis'],
@@ -92,6 +96,7 @@
     ['ex_cable_rear_delt_fly', 'Single-Arm Cable Rear Delt Fly', 'shoulders', 'Cable', 'iso', true, 'arka omuz tek kol kablo rear delt fly unilateral'],
     ['ex_barbell_upright_row', 'Barbell Upright Row', 'shoulders', 'Barbell', 'compound', false, 'omuz yan omuz trapez barbell upright row'],
     ['ex_db_upright_row', 'Dumbbell Upright Row', 'shoulders', 'Dumbbell', 'compound', true, 'omuz yan omuz trapez dambil dumbbell upright row'],
+    ['ex_pike_push_up', 'Pike Push-Up', 'shoulders', 'Bodyweight', 'compound', false, 'omuz vucut agirligi pike pushup push up calisthenics'],
 
     // ---- BICEPS (18) ----
     ['ex_barbell_curl', 'Barbell Biceps Curl', 'biceps', 'Barbell', 'iso', false, 'biceps on kol barbell curl duz bar kol'],
@@ -168,6 +173,15 @@
     ['ex_hip_abductor', 'Hip Abductor Machine', 'legs', 'Machine', 'iso', false, 'kalca dis bacak makine hip abductor outer glute'],
     ['ex_standing_calf_raise', 'Standing Calf Raise Machine', 'legs', 'Machine', 'iso', false, 'kalf baldır bacak makine ayakta standing calf raise'],
     ['ex_seated_calf_raise', 'Seated Calf Raise Machine', 'legs', 'Machine', 'iso', false, 'kalf baldır bacak makine oturarak seated calf raise'],
+    ['ex_bodyweight_squat', 'Bodyweight Squat', 'legs', 'Bodyweight', 'compound', false, 'bacak vucut agirligi air squat cokme ev baslangic'],
+    ['ex_bodyweight_split_squat', 'Bodyweight Split Squat', 'legs', 'Bodyweight', 'compound', false, 'bacak tek bacak vucut agirligi split squat ev'],
+    ['ex_bodyweight_reverse_lunge', 'Bodyweight Reverse Lunge', 'legs', 'Bodyweight', 'compound', false, 'bacak tek bacak geriye adim vucut agirligi reverse lunge ev'],
+    ['ex_glute_bridge', 'Bodyweight Glute Bridge', 'legs', 'Bodyweight', 'compound', false, 'kalca arka bacak kopru glute bridge yerde ev'],
+    ['ex_single_leg_glute_bridge', 'Single-Leg Glute Bridge', 'legs', 'Bodyweight', 'compound', false, 'kalca tek bacak kopru single leg glute bridge ev'],
+    ['ex_bodyweight_calf_raise', 'Standing Bodyweight Calf Raise', 'legs', 'Bodyweight', 'iso', false, 'kalf baldır vucut agirligi calf raise ev'],
+    ['ex_db_hip_thrust', 'Dumbbell Hip Thrust', 'legs', 'Dumbbell', 'compound', false, 'kalca glute tek dambil hip thrust sehpa'],
+    ['ex_db_calf_raise', 'Dumbbell Standing Calf Raise', 'legs', 'Dumbbell', 'iso', true, 'kalf baldır dambil calf raise'],
+    ['ex_db_sumo_squat', 'Dumbbell Sumo Squat', 'legs', 'Dumbbell', 'compound', false, 'bacak ic bacak kalca tek dambil sumo squat'],
 
     // ---- CORE (22) ----
     ['ex_plank', 'Plank', 'core', 'Bodyweight', 'iso', false, 'karin karin kasi core plank izometrik'],

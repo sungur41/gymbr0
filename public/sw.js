@@ -1,4 +1,4 @@
-const CACHE = 'antrenman-v55';
+const CACHE = 'antrenman-v56';
 const ASSETS = [
   './',
   'index.html',
@@ -12,6 +12,9 @@ const ASSETS = [
   'lime-ranks.js',
   'group-chat.js',
   'exercises.js',
+  'starter-programs.js',
+  'program-recommender.js',
+  'program-catalog-ui.js',
   'app.js',
   'manifest.webmanifest',
   'icon.svg',

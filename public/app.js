@@ -6,212 +6,22 @@ function E(id, name, sets, reps, type, note, doubleWeight) {
   if (doubleWeight === true) obj.doubleWeight = true;
   return obj;
 }
-const FORM = 'Form bozulmadan 1 tekrar önce bırak (tükeniş yok).';
-const FAIL = 'Son sette tükeniş.';
-const DROP = 'Son sette tükeniş + drop set (ağırlığı ~%30 düşür, tekrar tükeniş).';
+const STARTER_TEMPLATES = (window.StarterPrograms && Array.isArray(window.StarterPrograms.TEMPLATES))
+  ? window.StarterPrograms.TEMPLATES
+  : [];
 
-const DEFAULT_PROGRAM = {
-  version: 4,
-  name: 'Kol & Omuz Odaklı (3 Gün)',
-  description: 'Bel dostu, kol ve yan/arka omuz öncelikli 3 günlük program',
-  days: [
-    { id: 'd1', name: '1. Gün', focus: 'Press · biceps · yan omuz · bacak', exercises: [
-      E('shoulder_press_m', 'Machine Shoulder Press', 3, '6-10', 'compound', FORM),
-      E('bench', 'Bench Press', 2, '6-8', 'compound', FORM),
-      E('seated_row', 'Seated Cable Row', 3, '8-12', 'compound', 'Gövde dik, bel yuvarlama. ' + FORM),
-      E('lateral_cable', 'Cable Lateral Raise', 3, '10-15', 'iso', DROP),
-      E('preacher', 'Preacher Curl Machine', 3, '8-12', 'iso', FAIL),
-      E('hammer', 'Dumbbell Hammer Curl', 2, '10-12', 'iso', FAIL),
-      E('leg_press', 'Leg Press', 3, '8-10', 'compound', 'Kontrollü, kalça kalkmasın. Tükeniş yok.'),
-      E('cable_crunch', 'Cable Crunch', 3, '12-15', 'iso', 'Karını sık, kalçayı değil. ' + FAIL)
-    ]},
-    { id: 'd2', name: '2. Gün', focus: 'Çekiş · biceps · triceps · omuz', exercises: [
-      E('chinup', 'Chin Up', 3, '6-10', 'compound', FORM),
-      E('db_shoulder_press', 'Seated Dumbbell Shoulder Press', 3, '8-12', 'compound', FORM),
-      E('lat_pulldown', 'Lat Pulldown (geniş)', 2, '10-12', 'compound', FORM),
-      E('lateral_cable', 'Cable Lateral Raise', 3, '12-15', 'iso', FAIL),
-      E('incline_curl', 'Incline Dumbbell Curl', 3, '10-12', 'iso', 'Dirsekler gövdenin gerisinde, tam açıl. ' + FAIL),
-      E('cable_curl', 'Cable Curl', 2, '12-15', 'iso', 'Pompa bitirişi. ' + FAIL),
-      E('oh_ext_cable', 'Cable Overhead Extension', 3, '10-12', 'iso', FAIL),
-      E('face_pull', 'Cable Face Pull', 3, '12-15', 'iso', 'Arka omuz için, dirsekler yüksek.'),
-      E('knee_raise', 'Hanging Knee Raise', 2, '10-15', 'iso', 'Sallanma yok.')
-    ]},
-    { id: 'd3', name: '3. Gün', focus: 'Triceps · çekiş · omuz · ön kol', exercises: [
-      E('lateral_cable', 'Cable Lateral Raise', 3, '12-15', 'iso', 'Taze başla. ' + DROP),
-      E('dips', 'Dips', 3, '8-12', 'compound', FORM),
-      E('chinup', 'Chin Up', 2, '6-10', 'compound', 'Bicepsi dolaylı çalıştırır. ' + FORM),
-      E('seated_row', 'Seated Cable Row', 2, '8-12', 'compound', 'Gövde dik, bel yuvarlama. ' + FORM),
-      E('oh_ext_db', 'Single Arm Dumbbell Overhead Extension', 3, '10-12', 'iso', FAIL),
-      E('pushdown', 'Triceps Pushdown', 2, '10-15', 'iso', FAIL),
-      E('rear_fly', 'Cable Reverse Fly', 3, '12-15', 'iso', 'Arka omuz. ' + FAIL),
-      E('reverse_curl', 'EZ Bar Reverse Curl', 3, '10-12', 'iso', 'Ön kol. ' + FAIL),
-      E('wrist_curl', 'Wrist Curl', 2, '15-20', 'iso', 'Ön kol bileği. ' + FAIL)
-    ]}
-  ]
-};
-
-const STARTER_TEMPLATES = [
-  {
-    key: 'full_body_3',
-    name: 'Dengeli Full Body',
-    nameEn: 'Balanced Full Body',
-    subtitle: '3 gün · tüm vücut',
-    subtitleEn: '3 days · total body',
-    tag: 'Başlangıç',
-    tagEn: 'Balanced',
-    desc: 'Haftada 3 gün tüm ana kas gruplarını dengeli şekilde çalıştırır.',
-    descEn: 'Trains all major muscle groups evenly across 3 sessions per week.',
-    program: {
-      version: 4,
-      name: 'Dengeli Full Body (3 Gün)',
-      description: 'Haftada 3 gün tüm ana kas gruplarını dengeli çalıştırır',
-      days: [
-        { id: 'd1', name: '1. Gün', focus: 'Squat · press · çekiş', exercises: [
-          E('squat', 'Barbell Squat', 3, '6-8', 'compound', FORM),
-          E('bench', 'Bench Press', 3, '6-8', 'compound', FORM),
-          E('seated_row', 'Seated Cable Row', 3, '8-12', 'compound', FORM),
-          E('lateral_cable', 'Cable Lateral Raise', 3, '12-15', 'iso', FAIL),
-          E('incline_curl', 'Incline Dumbbell Curl', 2, '10-12', 'iso', FAIL),
-          E('pushdown', 'Triceps Pushdown', 2, '10-12', 'iso', FAIL)
-        ]},
-        { id: 'd2', name: '2. Gün', focus: 'Arka zincir · omuz · çekiş', exercises: [
-          E('rdl', 'Romanian Deadlift', 3, '8-10', 'compound', FORM),
-          E('db_shoulder_press', 'Seated Dumbbell Shoulder Press', 3, '8-10', 'compound', FORM),
-          E('lat_pulldown', 'Lat Pulldown', 3, '8-12', 'compound', FORM),
-          E('chest_fly', 'Chest Fly Machine', 2, '10-15', 'iso', FAIL),
-          E('hammer', 'Dumbbell Hammer Curl', 2, '10-12', 'iso', FAIL),
-          E('cable_crunch', 'Cable Crunch', 3, '12-15', 'iso', FAIL)
-        ]},
-        { id: 'd3', name: '3. Gün', focus: 'Tek bacak · üst itiş · kol', exercises: [
-          E('leg_press', 'Leg Press', 3, '10-12', 'compound', FORM),
-          E('incline_db_press', 'Incline Dumbbell Press', 3, '8-12', 'compound', FORM),
-          E('chest_supported_row', 'Chest Supported Row', 3, '8-12', 'compound', FORM),
-          E('face_pull', 'Cable Face Pull', 3, '12-15', 'iso', FAIL),
-          E('oh_ext_cable', 'Cable Overhead Extension', 2, '10-12', 'iso', FAIL),
-          E('preacher', 'Preacher Curl Machine', 2, '10-12', 'iso', FAIL)
-        ]}
-      ]
-    }
-  },
-  {
-    key: 'ppl_3',
-    name: 'Push / Pull / Legs',
-    nameEn: 'Push / Pull / Legs',
-    subtitle: '3 gün · klasik bölünme',
-    subtitleEn: '3 days · classic split',
-    tag: 'Klasik',
-    tagEn: 'Classic',
-    desc: 'İtiş, çekiş ve bacak günlerini net şekilde ayıran 3 günlük klasik plan.',
-    descEn: 'Classic 3-day split separating Push, Pull, and Leg workouts.',
-    program: {
-      version: 4,
-      name: 'Push / Pull / Legs (3 Gün)',
-      description: 'İtiş, çekiş ve bacak günleri ayrı 3 günlük şablon',
-      days: [
-        { id: 'd1', name: 'İtiş', focus: 'Göğüs · omuz · triceps', exercises: [
-          E('bench', 'Bench Press', 3, '6-8', 'compound', FORM),
-          E('db_shoulder_press', 'Seated Dumbbell Shoulder Press', 3, '8-10', 'compound', FORM),
-          E('incline_db_press', 'Incline Dumbbell Press', 3, '8-12', 'compound', FORM),
-          E('lateral_cable', 'Cable Lateral Raise', 3, '12-15', 'iso', FAIL),
-          E('oh_ext_cable', 'Cable Overhead Extension', 3, '10-12', 'iso', FAIL),
-          E('pushdown', 'Triceps Pushdown', 2, '12-15', 'iso', FAIL)
-        ]},
-        { id: 'd2', name: 'Çekiş', focus: 'Sırt · arka omuz · biceps', exercises: [
-          E('lat_pulldown', 'Lat Pulldown', 3, '8-12', 'compound', FORM),
-          E('seated_row', 'Seated Cable Row', 3, '8-12', 'compound', FORM),
-          E('rear_fly', 'Cable Reverse Fly', 3, '12-15', 'iso', FAIL),
-          E('incline_curl', 'Incline Dumbbell Curl', 3, '10-12', 'iso', FAIL),
-          E('hammer', 'Dumbbell Hammer Curl', 2, '10-12', 'iso', FAIL),
-          E('reverse_curl', 'EZ Bar Reverse Curl', 2, '12-15', 'iso', FAIL)
-        ]},
-        { id: 'd3', name: 'Bacak', focus: 'Ön bacak · arka bacak · karın', exercises: [
-          E('leg_press', 'Leg Press', 3, '8-12', 'compound', FORM),
-          E('rdl', 'Romanian Deadlift', 3, '8-10', 'compound', FORM),
-          E('leg_curl', 'Leg Curl Machine', 3, '10-12', 'iso', FAIL),
-          E('leg_ext', 'Leg Extension', 3, '12-15', 'iso', FAIL),
-          E('calf_raise', 'Standing Calf Raise', 3, '12-15', 'iso', FAIL),
-          E('cable_crunch', 'Cable Crunch', 3, '12-15', 'iso', FAIL)
-        ]}
-      ]
-    }
-  },
-  {
-    key: 'upper_lower_4',
-    name: 'Upper / Lower',
-    nameEn: 'Upper / Lower',
-    subtitle: '4 gün · üst/alt',
-    subtitleEn: '4 days · upper/lower',
-    tag: '4 Gün',
-    tagEn: '4 Days',
-    desc: 'Haftada 2 üst vücut ve 2 alt vücut antrenmanıyla yüksek frekans.',
-    descEn: 'Higher frequency with 2 upper-body and 2 lower-body days each week.',
-    program: {
-      version: 4,
-      name: 'Upper / Lower (4 Gün)',
-      description: 'Haftada 2 üst vücut, 2 alt vücut antrenmanı',
-      days: [
-        { id: 'd1', name: 'Üst 1', focus: 'Ağır itiş · çekiş', exercises: [
-          E('bench', 'Bench Press', 3, '6-8', 'compound', FORM),
-          E('seated_row', 'Seated Cable Row', 3, '8-10', 'compound', FORM),
-          E('db_shoulder_press', 'Seated Dumbbell Shoulder Press', 3, '8-10', 'compound', FORM),
-          E('lat_pulldown', 'Lat Pulldown', 3, '8-12', 'compound', FORM),
-          E('preacher', 'Preacher Curl Machine', 2, '10-12', 'iso', FAIL),
-          E('pushdown', 'Triceps Pushdown', 2, '10-12', 'iso', FAIL)
-        ]},
-        { id: 'd2', name: 'Alt 1', focus: 'Quad ağırlıklı', exercises: [
-          E('squat', 'Barbell Squat', 3, '6-8', 'compound', FORM),
-          E('leg_curl', 'Leg Curl Machine', 3, '10-12', 'iso', FAIL),
-          E('leg_press', 'Leg Press', 3, '10-12', 'compound', FORM),
-          E('calf_raise', 'Standing Calf Raise', 3, '12-15', 'iso', FAIL),
-          E('cable_crunch', 'Cable Crunch', 3, '12-15', 'iso', FAIL)
-        ]},
-        { id: 'd3', name: 'Üst 2', focus: 'Omuz & kol hacim', exercises: [
-          E('incline_db_press', 'Incline Dumbbell Press', 3, '8-12', 'compound', FORM),
-          E('chinup', 'Chin Up', 3, '6-10', 'compound', FORM),
-          E('lateral_cable', 'Cable Lateral Raise', 4, '12-15', 'iso', FAIL),
-          E('face_pull', 'Cable Face Pull', 3, '12-15', 'iso', FAIL),
-          E('incline_curl', 'Incline Dumbbell Curl', 3, '10-12', 'iso', FAIL),
-          E('oh_ext_cable', 'Cable Overhead Extension', 3, '10-12', 'iso', FAIL)
-        ]},
-        { id: 'd4', name: 'Alt 2', focus: 'Arka zincir ağırlıklı', exercises: [
-          E('rdl', 'Romanian Deadlift', 3, '8-10', 'compound', FORM),
-          E('leg_press', 'Leg Press', 3, '10-12', 'compound', FORM),
-          E('leg_ext', 'Leg Extension', 3, '12-15', 'iso', FAIL),
-          E('leg_curl', 'Leg Curl Machine', 3, '10-12', 'iso', FAIL),
-          E('knee_raise', 'Hanging Knee Raise', 3, '10-15', 'iso', FAIL)
-        ]}
-      ]
-    }
-  },
-  {
-    key: 'arm_shoulder',
-    name: 'Kol & Omuz Odaklı',
-    nameEn: 'Arm & Shoulder Focus',
-    subtitle: '3 gün · bel dostu',
-    subtitleEn: '3 days · back friendly',
-    tag: 'Özel Odak',
-    tagEn: 'Specialization',
-    desc: 'Bel yorgunluğunu düşük tutup biceps, triceps, ön kol ve yan/arka omuza odaklanır.',
-    descEn: 'Low lower-back fatigue with extra volume for arms, forearms, and lateral/rear delts.',
-    program: DEFAULT_PROGRAM
+function getDefaultProgram() {
+  if (window.StarterPrograms && typeof window.StarterPrograms.getDefaultProgram === 'function') {
+    return window.StarterPrograms.getDefaultProgram(lang);
   }
-];
+  return { version: 4, name: 'GymBr0 Full Body', description: '', days: [] };
+}
 
 function buildTemplateProgram(tpl) {
-  const p = clone(tpl.program);
-  if (lang === 'en') {
-    const dayMap = {
-      '1. Gün': 'Day 1', '2. Gün': 'Day 2', '3. Gün': 'Day 3',
-      'İtiş': 'Push', 'Çekiş': 'Pull', 'Bacak': 'Legs',
-      'Üst 1': 'Upper 1', 'Alt 1': 'Lower 1', 'Üst 2': 'Upper 2', 'Alt 2': 'Lower 2'
-    };
-    p.name = `${tpl.nameEn || tpl.name} (${p.days.length} Days)`;
-    p.description = tpl.descEn || p.description || '';
-    p.days.forEach((d, idx) => {
-      d.name = dayMap[d.name] || `Day ${idx + 1}`;
-    });
+  if (window.StarterPrograms && typeof window.StarterPrograms.buildProgram === 'function') {
+    return window.StarterPrograms.buildProgram(tpl, lang);
   }
-  return p;
+  return tpl && tpl.program ? clone(tpl.program) : getDefaultProgram();
 }
 
 /* ================= STORAGE & STATE ================= */
@@ -333,7 +143,7 @@ if (isExistingUser) {
     const legacy = store.get('at2_program', null);
     const baseProg = window.DataLayer.validProgram(legacy)
       ? clone(legacy)
-      : clone(DEFAULT_PROGRAM);
+      : getDefaultProgram();
     const firstId = 'legacy-default';
     programs = [{
       id: firstId,
@@ -490,6 +300,9 @@ function resetLocalUserData() {
   ui.onlineSubView = 'leaderboard';
   ui.rankGuideModal = false;
   ui.userRankModal = null;
+  ui.programDetailKey = null;
+  ui.programWizard = null;
+  ui.catalog = { category: 'beginner', filtersOpen: false, filters: { level: 'all', days: 'all', location: 'all', equipment: 'all', goal: 'all' } };
   ui.exercisePicker = null;
   ui.expandedWcards = new Set();
   ui.aiGen = { prompt: '', loading: false, error: '', preview: null, previewName: '' };
@@ -709,7 +522,7 @@ const I18N = {
     repsAria: 'tekrar',
     bestTag: 'En iyi: {v}',
     lastLine: 'Geçen: {v}',
-    upHint: 'Üst tekrara ulaştın, ağırlığı artır',
+    upHint: 'Hedef tekrara temiz ulaştın — hazırsan küçük artış deneyebilirsin',
     firstTimeHint: 'İlk seferin · ağırlık ve tekrarları gir.',
     cancelConfirm: 'Bu antrenmanda girdiğin veriler silinecek. Emin misin?',
     walkRemoveConfirm: 'Bu yürüyüş/koşu kaydını silmek istiyor musun?',
@@ -873,8 +686,7 @@ const I18N = {
     onbSub: 'İlk programını seçerek başla',
     onbHeroTitle: 'Sana uygun programla başla',
     onbHeroDesc: 'Hazır programlardan birini seçebilir, ücretsiz hesap açıp AI koça kendi programını yazdırabilir veya sıfırdan oluşturabilirsin. İstediğin zaman değiştirebilirsin.',
-    onbRecHead: 'Önerilen Programlar',
-    onbPickBtn: 'Bu programla başla',
+    onbRecHead: 'Program Kütüphanesi',
     onbAiHead: 'AI ile Program Oluştur',
     onbAiGuestTitle: 'AI ile Kendi Programını Yazdır',
     onbAiGuestDesc: 'Hedefini ya da mevcut program metnini yaz, AI senin için haftalık plana çevirsin. Bunun için Profil’den ücretsiz giriş yap.',
@@ -1104,7 +916,7 @@ const I18N = {
     repsAria: 'reps',
     bestTag: 'Best: {v}',
     lastLine: 'Last: {v}',
-    upHint: 'Top reps hit — increase weight',
+    upHint: 'Top reps hit cleanly — consider a small increase when ready',
     firstTimeHint: 'First time · enter weight and reps.',
     cancelConfirm: 'Data entered in this session will be discarded. Are you sure?',
     walkRemoveConfirm: 'Remove this walk/run log?',
@@ -1268,8 +1080,7 @@ const I18N = {
     onbSub: 'Pick your first workout plan',
     onbHeroTitle: 'Start with a plan built for you',
     onbHeroDesc: 'Choose a recommended program below, sign in to generate a custom split with AI, or build one from scratch. You can switch anytime.',
-    onbRecHead: 'Recommended Programs',
-    onbPickBtn: 'Start with this plan',
+    onbRecHead: 'Program Library',
     onbAiHead: 'Build with AI',
     onbAiGuestTitle: 'Generate Your Custom Plan with AI',
     onbAiGuestDesc: 'Describe your goal or paste your routine to turn it into a structured plan. Sign in on Profile for free to unlock AI.',
@@ -2457,10 +2268,25 @@ function calcSessionVolume(s) {
 function lastSetsMeta(dayId, exId) {
   const cacheKey = dayId + '::' + exId;
   if (lastSetsCache.has(cacheKey)) return lastSetsCache.get(cacheKey);
+  const eqIds = (window.StarterPrograms && typeof window.StarterPrograms.getEquivalentExIds === 'function')
+    ? window.StarterPrograms.getEquivalentExIds(exId)
+    : [exId];
   const sorted = getSortedSessions();
-  let found = sorted.find(s => s.dayId === dayId && s.sets[exId] && s.sets[exId].length);
-  if (!found) found = sorted.find(s => s.sets[exId] && s.sets[exId].length);
-  const res = found ? { sets: found.sets[exId], weightMult: getSessionExMult(found, exId) } : null;
+  const pickFrom = (list) => {
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i];
+      if (!s || !s.sets) continue;
+      for (let k = 0; k < eqIds.length; k++) {
+        const eid = eqIds[k];
+        if (s.sets[eid] && s.sets[eid].length) {
+          return { sets: s.sets[eid], weightMult: getSessionExMult(s, eid) };
+        }
+      }
+    }
+    return null;
+  };
+  const sameDay = sorted.filter(s => s.dayId === dayId);
+  const res = pickFrom(sameDay) || pickFrom(sorted);
   lastSetsCache.set(cacheKey, res);
   return res;
 }
@@ -2472,23 +2298,30 @@ function bestSet(exId, targetMult) {
   const hasFilter = targetMult === 1 || targetMult === 2;
   const cacheKey = hasFilter ? (exId + '::' + targetMult) : exId;
   if (bestSetCache.has(cacheKey)) return bestSetCache.get(cacheKey);
+  const eqIds = (window.StarterPrograms && typeof window.StarterPrograms.getEquivalentExIds === 'function')
+    ? window.StarterPrograms.getEquivalentExIds(exId)
+    : [exId];
   let best = null;
   let bestWeight = -1, bestReps = -1;
   for (let i = 0; i < sessions.length; i++) {
     const sess = sessions[i];
-    const arr = sess.sets && sess.sets[exId];
-    if (!arr) continue;
-    if (hasFilter && getSessionExMult(sess, exId) !== targetMult) continue;
-    for (let j = 0; j < arr.length; j++) {
-      const x = arr[j];
-      const r = num(x.r);
-      if (!r) continue;
-      const w = num(x.w) || 0;
-      if (!window.DataLayer.validSet(x)) continue;
-      if (w > bestWeight || (w === bestWeight && r > bestReps)) {
-        bestWeight = w;
-        bestReps = r;
-        best = { w:x.w, r:x.r };
+    if (!sess || !sess.sets) continue;
+    for (let k = 0; k < eqIds.length; k++) {
+      const eid = eqIds[k];
+      const arr = sess.sets[eid];
+      if (!arr) continue;
+      if (hasFilter && getSessionExMult(sess, eid) !== targetMult) continue;
+      for (let j = 0; j < arr.length; j++) {
+        const x = arr[j];
+        const r = num(x.r);
+        if (!r) continue;
+        const w = num(x.w) || 0;
+        if (!window.DataLayer.validSet(x)) continue;
+        if (w > bestWeight || (w === bestWeight && r > bestReps)) {
+          bestWeight = w;
+          bestReps = r;
+          best = { w:x.w, r:x.r };
+        }
       }
     }
   }
@@ -2518,14 +2351,11 @@ function exName(id) {
       if (x) return x.name;
     }
   }
-  for (const tpl of STARTER_TEMPLATES) {
-    for (const d of tpl.program.days) {
-      const x = d.exercises.find(e => e.id === id);
-      if (x) return x.name;
-    }
-  }
+  const canonId = (window.StarterPrograms && typeof window.StarterPrograms.resolveCanonicalExId === 'function')
+    ? window.StarterPrograms.resolveCanonicalExId(id)
+    : id;
   const catEx = window.ExerciseCatalog && typeof window.ExerciseCatalog.findById === 'function'
-    ? window.ExerciseCatalog.findById(id)
+    ? (window.ExerciseCatalog.findById(id) || window.ExerciseCatalog.findById(canonId))
     : null;
   if (catEx && catEx.name) return catEx.name;
   return id;
@@ -2568,6 +2398,9 @@ const ui = {
   rankGuideModal: false,
   userRankModal: null, // { row, globalPos, isMe }
   exercisePicker: null, // { mode: 'free'|'session'|'editor', dayIdx?, query, group, customName }
+  programDetailKey: null,
+  programWizard: null, // { answers, showResults, results }
+  catalog: { category: 'beginner', filtersOpen: false, filters: { level: 'all', days: 'all', location: 'all', equipment: 'all', goal: 'all' } },
   soreness: { sessionId: null, selected: new Set(), saving: false },
   expandedWcards: new Set(),
   editingProgram: null, // { id, isNew, name, description, days, error }
@@ -3691,26 +3524,15 @@ function exerciseCard(ex) {
 }
 
 function renderOnboarding() {
-  const recCards = STARTER_TEMPLATES.map(tpl => {
-    const p = buildTemplateProgram(tpl);
-    const totalSets = p.days.reduce((s, d) => s + d.exercises.reduce((a, x) => a + x.sets, 0), 0);
-    const tName = lang === 'en' ? (tpl.nameEn || tpl.name) : tpl.name;
-    const tTag = lang === 'en' ? (tpl.tagEn || tpl.tag) : tpl.tag;
-    const tDesc = lang === 'en' ? (tpl.descEn || tpl.desc) : tpl.desc;
-    const dayChips = p.days.map(d => `<span class="onb-chip">${esc(d.name)}</span>`).join('');
-    return `<div class="onb-card">
-      <div class="onb-top">
-        <div>
-          <b>${esc(tName)}</b>
-          <div class="onb-meta">${tr('daysCount', { n: p.days.length })} · ${tr('setsPerCycle', { n: totalSets })}</div>
-        </div>
-        ${tTag ? `<span class="onb-badge">${esc(tTag)}</span>` : ''}
-      </div>
-      ${tDesc ? `<p class="onb-desc">${esc(tDesc)}</p>` : ''}
-      <div class="onb-days">${dayChips}</div>
-      <button type="button" class="btn sm" data-onb-tpl="${tpl.key}">${IC.play}${tr('onbPickBtn')}</button>
-    </div>`;
-  }).join('');
+  const browserHtml = (window.ProgramCatalogUI && typeof window.ProgramCatalogUI.renderBrowser === 'function')
+    ? window.ProgramCatalogUI.renderBrowser({
+        lang,
+        esc,
+        programs,
+        context: 'onboarding',
+        state: ui.catalog
+      })
+    : '';
 
   const aiSection = authState.authenticated
     ? renderAiGeneratorCard({ onboarding: true })
@@ -3731,7 +3553,7 @@ function renderOnboarding() {
       <p>${tr('onbHeroDesc')}</p>
     </div>
     <div class="sec-head"><h2>${tr('onbRecHead')}</h2><span>${STARTER_TEMPLATES.length}</span></div>
-    <div class="onb-list">${recCards}</div>
+    ${browserHtml}
     <div class="sec-head"><h2>${tr('onbAiHead')}</h2><span>AI</span></div>
     ${aiSection}
     <button type="button" class="btn sec" id="onb-custom" style="margin-top:12px">${IC.plus}${tr('onbManualBtn')}</button>`;
@@ -4526,15 +4348,15 @@ function renderProfile() {
       }).join('')
     : `<p class="bcard-sub" style="margin:0">${tr('noProgsYet')}</p>`;
 
-  const tplBtns = STARTER_TEMPLATES.map(tpl => {
-    const already = programs.some(p => p.name === (tpl.program.name || tpl.name));
-    const tName = lang === 'en' ? (tpl.nameEn || tpl.name) : tpl.name;
-    const tSub = lang === 'en' ? (tpl.subtitleEn || tpl.subtitle) : tpl.subtitle;
-    return `<button type="button" class="tpl-btn" data-tpl="${tpl.key}">
-      <div class="tpl-btn-top"><b>${esc(tName)}</b>${already ? `<span class="tpl-mark">${tr('existsPill')}</span>` : ''}</div>
-      <small>${esc(tSub)}</small>
-    </button>`;
-  }).join('');
+  const browserHtml = (window.ProgramCatalogUI && typeof window.ProgramCatalogUI.renderBrowser === 'function')
+    ? window.ProgramCatalogUI.renderBrowser({
+        lang,
+        esc,
+        programs,
+        context: 'profile',
+        state: ui.catalog
+      })
+    : '';
 
   const rankCardHtml = (window.LimeRanks && typeof window.LimeRanks.renderProfileRankCardHtml === 'function')
     ? window.LimeRanks.renderProfileRankCardHtml(getEffectiveMyRank(), {
@@ -4555,7 +4377,7 @@ function renderProfile() {
         <div class="sec-head"><h2>${tr('aiGenHead')}</h2><span>AI</span></div>
         ${renderAiGeneratorCard()}
         <div class="sec-head"><h2>${tr('templatesHead')}</h2><span>${tr('templatesSub')}</span></div>
-        <div class="bcard"><div class="tpl-grid">${tplBtns}</div></div>
+        <div class="bcard">${browserHtml}</div>
       </div>
     </div>`;
 }
@@ -4656,13 +4478,13 @@ document.addEventListener('touchstart', e => {
 document.addEventListener('touchmove', e => {
   if (!scrollLockState.locked) return;
   const scroller = e.target && e.target.closest
-    ? e.target.closest('.sheet, .gif-grid-scroll, .ex-picker-list, .ex-picker-chips, textarea')
+    ? e.target.closest('.sheet, .gif-grid-scroll, .ex-picker-list, .ex-picker-chips, .pcat-detail-body, .pcat-wiz-body, .pcat-tabs, .pcat-chip-row, textarea')
     : null;
   if (!scroller) {
     e.preventDefault();
     return;
   }
-  if (scroller.classList && scroller.classList.contains('ex-picker-chips')) {
+  if (scroller.classList && (scroller.classList.contains('ex-picker-chips') || scroller.classList.contains('pcat-tabs') || scroller.classList.contains('pcat-chip-row'))) {
     if (scroller.scrollWidth <= scroller.clientWidth + 1) e.preventDefault();
     return;
   }
@@ -4872,6 +4694,17 @@ function renderModal() {
 }
 
 function renderModalContent(root) {
+  if (ui.programDetailKey && window.StarterPrograms && window.ProgramCatalogUI) {
+    const tpl = window.StarterPrograms.getByKey(ui.programDetailKey);
+    if (tpl) {
+      root.innerHTML = window.ProgramCatalogUI.renderDetailModal(tpl, { lang, esc, IC });
+      return;
+    }
+  }
+  if (ui.programWizard && window.ProgramCatalogUI) {
+    root.innerHTML = window.ProgramCatalogUI.renderWizardModal(ui.programWizard, { lang, esc, IC });
+    return;
+  }
   if (ui.exercisePicker) {
     const p = ui.exercisePicker;
     const cat = getExerciseCatalogSafe();
@@ -5483,6 +5316,42 @@ view.addEventListener('click', async e => {
   }
   if (t.id === 'rank-guide-open' || t.id === 'lb-my-rank-btn') {
     ui.rankGuideModal = true;
+    renderModal();
+    return;
+  }
+  const catBtn = t.closest('[data-pcat-cat]');
+  if (catBtn) {
+    ui.catalog.category = catBtn.dataset.pcatCat || 'beginner';
+    ui.catalog.filters = { level: 'all', days: 'all', location: 'all', equipment: 'all', goal: 'all' };
+    render();
+    return;
+  }
+  if (t.id === 'pcat-filter-toggle') {
+    ui.catalog.filtersOpen = !ui.catalog.filtersOpen;
+    render();
+    return;
+  }
+  const fBtn = t.closest('[data-pcat-filter]');
+  if (fBtn) {
+    const fk = fBtn.dataset.pcatFilter;
+    const fv = fBtn.dataset.pcatVal;
+    if (fk) ui.catalog.filters[fk] = ui.catalog.filters[fk] === fv && fv !== 'all' ? 'all' : fv;
+    render();
+    return;
+  }
+  if (t.id === 'pcat-filter-reset') {
+    ui.catalog.filters = { level: 'all', days: 'all', location: 'all', equipment: 'all', goal: 'all' };
+    render();
+    return;
+  }
+  const viewTplBtn = t.closest('[data-tpl-view]');
+  if (viewTplBtn) {
+    ui.programDetailKey = viewTplBtn.dataset.tplView;
+    renderModal();
+    return;
+  }
+  if (t.id === 'prog-wizard-open' && window.ProgramRecommender) {
+    ui.programWizard = { answers: window.ProgramRecommender.getDefaultAnswers(), showResults: false, results: [] };
     renderModal();
     return;
   }
@@ -6133,7 +6002,7 @@ view.addEventListener('click', async e => {
       } catch (err) { alert(tr('errPrefix') + err.message); }
     }
     if (t.id === 'prog-reset' && confirm(tr('progResetConfirm'))) {
-      addOrSaveProgram(clone(DEFAULT_PROGRAM), true, activeProgramId);
+      addOrSaveProgram(getDefaultProgram(), true, activeProgramId);
       render();
     }
   }
@@ -6428,7 +6297,7 @@ view.addEventListener('click', async e => {
     if (tplBtn) {
       const tpl = STARTER_TEMPLATES.find(x => x.key === tplBtn.dataset.tpl);
       if (!tpl) return;
-      const tName = lang === 'en' ? (tpl.nameEn || tpl.name) : tpl.name;
+      const tName = lang === 'en' ? (tpl.nameEn || tpl.nameTr || tpl.name) : (tpl.nameTr || tpl.name);
       if (!confirm(tr('tplAddConfirm', { name:tName }))) return;
       const makeActive = !active && confirm(tr('newActive'));
       const built = buildTemplateProgram(tpl);
@@ -6744,6 +6613,103 @@ modalRoot.addEventListener('click', async e => {
     }
     if (t.id === 'grp-leave-btn') {
       handleGroupLeave();
+      return;
+    }
+    return;
+  }
+  if (ui.programDetailKey) {
+    const t = e.target.closest('button') || e.target;
+    if (e.target.id === 'sheet-bg' || t.id === 'pcat-detail-close' || t.id === 'pcat-detail-close-btn') {
+      ui.programDetailKey = null;
+      renderModal();
+      return;
+    }
+    const useBtn = t.closest('[data-detail-use]');
+    if (useBtn) {
+      const tpl = window.StarterPrograms && window.StarterPrograms.getByKey(useBtn.dataset.detailUse);
+      if (!tpl) return;
+      const isOnbMode = !onboarded || programs.length === 0;
+      if (!isOnbMode) {
+        const tName = lang === 'en' ? tpl.nameEn : tpl.nameTr;
+        if (!confirm(tr('tplAddConfirm', { name: tName }))) return;
+      }
+      const makeActive = isOnbMode ? true : (!active && confirm(tr('newActive')));
+      const built = buildTemplateProgram(tpl);
+      if (!addOrSaveProgram(built, makeActive, null)) return;
+      ui.programDetailKey = null;
+      ui.programWizard = null;
+      if (makeActive) {
+        ui.tab = 'workout';
+        showToast(tr('progStartedToast', { name: built.name }));
+      }
+      renderModal();
+      render();
+      window.scrollTo(0, 0);
+      return;
+    }
+    return;
+  }
+  if (ui.programWizard) {
+    const t = e.target.closest('button') || e.target;
+    if (e.target.id === 'sheet-bg' || t.id === 'pcat-wiz-close' || t.id === 'pcat-wiz-close-btn') {
+      ui.programWizard = null;
+      renderModal();
+      return;
+    }
+    const qBtn = t.closest('[data-wiz-q]');
+    if (qBtn) {
+      const qid = qBtn.dataset.wizQ;
+      const qval = qBtn.dataset.wizV;
+      if (qid && qval) {
+        ui.programWizard.answers[qid] = qval;
+        const container = qBtn.closest('.pcat-wiz-opts');
+        if (container) {
+          container.querySelectorAll('[data-wiz-q]').forEach(el => {
+            const sel = el.dataset.wizV === qval;
+            el.classList.toggle('active', sel);
+            el.setAttribute('aria-pressed', sel ? 'true' : 'false');
+          });
+        }
+      }
+      return;
+    }
+    if (t.id === 'pcat-wiz-submit' && window.ProgramRecommender) {
+      ui.programWizard.results = window.ProgramRecommender.recommend(ui.programWizard.answers, STARTER_TEMPLATES);
+      ui.programWizard.showResults = true;
+      renderModal();
+      return;
+    }
+    if (t.id === 'pcat-wiz-edit') {
+      ui.programWizard.showResults = false;
+      renderModal();
+      return;
+    }
+    const viewBtn = t.closest('[data-tpl-view]');
+    if (viewBtn) {
+      ui.programDetailKey = viewBtn.dataset.tplView;
+      renderModal();
+      return;
+    }
+    const useBtn = t.closest('[data-detail-use]');
+    if (useBtn) {
+      const tpl = window.StarterPrograms && window.StarterPrograms.getByKey(useBtn.dataset.detailUse);
+      if (!tpl) return;
+      const isOnbMode = !onboarded || programs.length === 0;
+      if (!isOnbMode) {
+        const tName = lang === 'en' ? tpl.nameEn : tpl.nameTr;
+        if (!confirm(tr('tplAddConfirm', { name: tName }))) return;
+      }
+      const makeActive = isOnbMode ? true : (!active && confirm(tr('newActive')));
+      const built = buildTemplateProgram(tpl);
+      if (!addOrSaveProgram(built, makeActive, null)) return;
+      ui.programWizard = null;
+      if (makeActive) {
+        ui.tab = 'workout';
+        showToast(tr('progStartedToast', { name: built.name }));
+      }
+      renderModal();
+      render();
+      window.scrollTo(0, 0);
       return;
     }
     return;

@@ -5,14 +5,14 @@ const root=path.resolve(process.argv[2]||'../..');
 for(const f of ['public/app.js','src/worker.ts','supabase/schema.sql']){
  if(!fs.existsSync(path.join(root,f)))throw new Error('GymBr0 proje yolu bulunamadı. README.md dosyasına bakın.');
 }
-const files=['static','ux','scenarios','flows','api','persistence','db','drift','bench','leaderboard','history','sharing'];
+const files=['static','ux','scenarios','flows','api','persistence','db','drift','bench','leaderboard','history','sharing','programs'];
 for (const file of files){
  const r=spawnSync(process.execPath,[file+'.mjs',root],{encoding:'utf8',timeout:120000});
  if(r.status!==0){console.error(r.stderr?.slice(-1500),r.error);throw new Error(file)}
  console.log(file+' tamamlandı.');
 }
 const read=f=>JSON.parse(fs.readFileSync(f+'.json','utf8'));
-const [code,u,s,f,a,p,d,x,b,l,h,g]=files.map(read);
+const [code,u,s,f,a,p,d,x,b,l,h,g,pr]=files.map(read);
 const checks=[
  ['JS statik kontrolleri temiz',Object.entries(code).filter(([k])=>k.endsWith('.js')).every(([,v])=>!v.length)],
  ['Çeviri sözlüklerinde aynı anahtarlar var',!code.dict.diff.length],
@@ -59,7 +59,11 @@ const checks=[
  ['Grup özeti ve not bağımsız seçime göre gönderildi',g.length===4&&g.every(r=>!r.errors.length&&r.local==='Example note'&&(r.mode==='none'?r.posts===0:r.posts===1&&r.group==='test')&&r.shared===(r.mode==='notes'?'Example note':null))],
  ['Yerel konum sorgusu ve yanlış tekrar sonrası kayıt doğru',p.position[0].my_rank_position_v2===1&&p.negative&&p.afterInvalid.volume===425],
  ['Kullanılmayan sözlük anahtarı veya eksik çeviri yok',!code.dict.unused.length&&!code.missing.length],
- ['Geçmiş ve sıralamada ilk 30 kayıt ve sonraki 30 kayıt açıldı',b.sizes?.length===4 && b.sizes.every(t=>t.displayed===Math.min(t.n,30)) && b.more===60 && l.after===60&&l.data?.length===4&&l.data.every(t=>t.rows===Math.min(t.n,30))]
+ ['Geçmiş ve sıralamada ilk 30 kayıt ve sonraki 30 kayıt açıldı',b.sizes?.length===4 && b.sizes.every(t=>t.displayed===Math.min(t.n,30)) && b.more===60 && l.after===60&&l.data?.length===4&&l.data.every(t=>t.rows===Math.min(t.n,30))],
+ ['16 başlangıç programının tamamı geçerli ve güvenli',pr.catalogAudit?.templateCount===16 && pr.catalogAudit?.validateOk && pr.catalogAudit?.allValid && pr.catalogAudit?.defaultKey==='gymbr0_full_body'],
+ ['Akıllı program önerisi 8 kullanıcı profilinde doğru eşleşti',pr.recommender?.length===8 && pr.recommender.every(r=>r.pass)],
+ ['Program kataloğu, detay ve sihirbazda erişilebilirlik ve taşma yok',!pr.failure && !pr.errors?.length && pr.views?.length===6 && pr.views.every(v=>v.overflow<=0 && !v.violations?.length) && Object.values(pr.widths||{}).every(w=>w.onboarding<=0 && w.detail<=0)],
+ ['Eski hareket kimlikleri, 2x hacim ve TR/EN geçişi çalışıyor',pr.legacy?.squatName==='Barbell Back Squat' && Number(pr.legacy?.benchBest?.w)===80 && Number(pr.legacy?.squatBest?.w)===100 && pr.e2e?.is2xAuto==='true' && pr.e2e?.volNow==='400' && pr.e2e?.histHasDouble && pr.e2e?.enTitle==='GymBr0 Full Body' && pr.e2e?.hasEditor===1]
 ].map(([test,result])=>({test,pass:!!result}));
 const pass=checks.filter(x=>x.pass).length;
 fs.writeFileSync('checks.json',JSON.stringify(checks,null,2));console.table(checks);console.log(pass+' / '+checks.length+' koşul sağlandı. Bu sayı ürün puanı değildir.');
